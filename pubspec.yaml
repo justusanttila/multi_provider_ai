@@ -1,0 +1,18 @@
+name: multi_provider_ai
+description: "Multi-provider AI service package supporting OpenAI, Anthropic, Google Gemini, and 13+ other providers with streaming, thinking tokens, and token tracking."
+version: 0.1.0
+publish_to: 'none'
+
+environment:
+  sdk: ^3.10.4
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  dio: ^5.4.3
+  retry: ^3.1.2
+  tiktoken: ^1.0.3
+  shared_preferences: ^2.3.0
+  logger: ^2.0.2
+  json_repair_flutter: ^2.0.2

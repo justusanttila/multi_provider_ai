@@ -1,0 +1,411 @@
+import 'dart:async';
+import 'dart:convert';
+import 'package:dio/dio.dart';
+import 'package:json_repair_flutter/json_repair_flutter.dart';
+import 'package:retry/retry.dart';
+import '../utils/token_history_service.dart';
+import '../models/ai_context_result.dart';
+import '../models/chat_message.dart';
+import '../utils/error_messages.dart';
+import '../utils/token_service.dart';
+import '../utils/logger.dart';
+import './ai_service.dart';
+import './streaming_chunk.dart';
+import './thinking_token_parser.dart';
+
+/// Base class for AI services that support streaming responses
+abstract class BaseStreamingAiService extends AiService {
+  final Dio dio;
+  final ThinkingTokenParser _thinkingParser;
+
+  BaseStreamingAiService(this.dio, {ThinkingTokenConfig? thinkingConfig})
+    : _thinkingParser = ThinkingTokenParser(thinkingConfig ?? ThinkingTokenConfig.none) {
+    dio.options.validateStatus = (status) =>
+        status != null && status >= 200 && status < 300;
+  }
+
+  /// Count tokens in text using tiktoken
+  TokenCount countTokens(String text) => TokenService.countTokens(text);
+
+  /// Count tokens in messages using tiktoken
+  TokenCount countMessagesTokens(List<ChatMessage> messages) {
+    return TokenService.countChatMessagesTokens(messages);
+  }
+
+  /// Count tokens for an [AIContextResult] (either messages or raw prompt).
+  TokenCount countContextTokens(AIContextResult context) {
+    return switch (context) {
+      MessagesContext(:final messages) => countMessagesTokens(messages),
+      PromptContext(:final prompt) => countTokens(prompt),
+    };
+  }
+
+  /// Create TokenCount from actual token numbers (for APIs that provide real counts)
+  TokenCount createActualTokenCount(int tokens) {
+    return TokenCount(tokens, false);
+  }
+
+  /// Retry with backoff
+  Future<Response> retryWithBackoff(Future<Response> Function() request) async {
+    final retryConfig = RetryOptions(
+      maxAttempts: 3,
+      delayFactor: const Duration(seconds: 1),
+      randomizationFactor: 0.1,
+      maxDelay: const Duration(seconds: 10),
+    );
+
+    return retryConfig.retry(
+      request,
+      retryIf: (e) =>
+          e is DioException &&
+          (e.type == DioExceptionType.connectionTimeout ||
+              e.type == DioExceptionType.sendTimeout ||
+              e.type == DioExceptionType.receiveTimeout ||
+              e.type == DioExceptionType.connectionError),
+    );
+  }
+
+  /// Build the request payload for the specific API
+  Map<String, dynamic> buildRequestPayload({
+    required List<ChatMessage> messages,
+    required String model,
+    required double temperature,
+    required int maxTokens,
+    required bool stream,
+  });
+
+  /// Get the chat completions endpoint
+  String getChatEndpoint(String model) => '/chat/completions';
+
+  /// Get the raw-prompt completions endpoint
+  String getCompletionEndpoint(String model) => '/completions';
+
+  /// Build a raw-prompt request payload for the `/completions` endpoint.
+  Map<String, dynamic> buildPromptRequestPayload({
+    required String prompt,
+    required String model,
+    required double temperature,
+    required int maxTokens,
+    required bool stream,
+  }) {
+    return {
+      'model': model,
+      'prompt': prompt,
+      'temperature': temperature,
+      'max_tokens': maxTokens,
+      'stream': stream,
+    };
+  }
+
+  /// Get the models endpoint
+  String get modelsEndpoint => '/models';
+
+  @override
+  Future<String> generateText(
+    AIContextResult context, {
+    required String model,
+    CancelToken? cancelToken,
+    String type = 'unknown',
+  }) async {
+    final inTokens = countContextTokens(context);
+
+    final (endpoint, payload) = switch (context) {
+      MessagesContext(:final messages) => (
+          getChatEndpoint(model),
+          buildRequestPayload(
+            messages: messages,
+            model: model,
+            temperature: 0.6,
+            maxTokens: 4096,
+            stream: false,
+          ),
+        ),
+      PromptContext(:final prompt) => (
+          getCompletionEndpoint(model),
+          buildPromptRequestPayload(
+            prompt: prompt,
+            model: model,
+            temperature: 0.6,
+            maxTokens: 4096,
+            stream: false,
+          ),
+        ),
+    };
+
+    final response = await retryWithBackoff(
+      () => dio.post(endpoint, data: payload, cancelToken: cancelToken),
+    );
+
+    final choices = response.data['choices'] as List;
+    final output = switch (context) {
+      MessagesContext() => choices.first['message']['content'] as String? ?? '',
+      PromptContext() => choices.first['text'] as String? ?? '',
+    };
+    final outTokens = countTokens(output);
+
+    await TokenHistoryService.addCall(inTokens, outTokens, type);
+
+    return output;
+  }
+
+  @override
+  Stream<StreamingChunk> generateTextStream(
+    AIContextResult context, {
+    required String model,
+    double temperature = 0.6,
+    int maxTokens = 4096,
+    int maxContext = 32768,
+    CancelToken? cancelToken,
+    String type = 'unknown',
+  }) async* {
+    final inTokens = countContextTokens(context);
+    StringBuffer outputBuffer = StringBuffer();
+    int? apiCompletionTokens;
+
+    final (endpoint, payload) = switch (context) {
+      MessagesContext(:final messages) => (
+          getChatEndpoint(model),
+          buildRequestPayload(
+            messages: messages,
+            model: model,
+            temperature: temperature,
+            maxTokens: maxTokens,
+            stream: true,
+          ),
+        ),
+      PromptContext(:final prompt) => (
+          getCompletionEndpoint(model),
+          buildPromptRequestPayload(
+            prompt: prompt,
+            model: model,
+            temperature: temperature,
+            maxTokens: maxTokens,
+            stream: true,
+          ),
+        ),
+    };
+
+    try {
+      final response = await retryWithBackoff(
+        () => dio.post(
+          endpoint,
+          data: payload,
+          options: Options(
+            responseType: ResponseType.stream,
+            headers: {'Accept': 'text/event-stream'},
+          ),
+          cancelToken: cancelToken,
+        ),
+      );
+
+      yield* parseSSEStream(response, outputBuffer,
+        onUsageReceived: (promptTokens, completionTokens) {
+          apiCompletionTokens = completionTokens;
+        },
+      );
+    } catch (e) {
+      if (e is DioException && e.type == DioExceptionType.cancel) {
+        // Request was cancelled, log partial output
+      } else {
+        rethrow;
+      }
+    } finally {
+      // Always log, regardless of how the stream ended (completion, exception, or cancellation)
+      // Use API-provided tokens if available, otherwise calculate from output
+      TokenCount outTokens;
+      String tokenSource = 'tiktoken';
+      int? cachedTokens;
+
+      if (apiCompletionTokens != null) {
+        outTokens = createActualTokenCount(apiCompletionTokens!);
+        tokenSource = 'grok';
+        cachedTokens = apiCompletionTokens;
+      } else {
+        outTokens = countTokens(outputBuffer.toString());
+      }
+
+      await TokenHistoryService.addCall(
+        inTokens,
+        outTokens,
+        type,
+        tokenSource: tokenSource,
+        cachedTokens: cachedTokens,
+      );
+    }
+  }
+
+  /// Parse Server-Sent Events (SSE) stream with robust error handling
+  Stream<StreamingChunk> parseSSEStream(
+    Response response,
+    StringBuffer outputBuffer, {
+    Function(int?, int?)? onUsageReceived,
+  }) async* {
+    final stream = response.data.stream as Stream<List<int>>;
+    final stringStream = stream.map(
+      (list) => utf8.decode(list, allowMalformed: true),
+    );
+
+    try {
+      await for (final chunk in stringStream.transform(const LineSplitter())) {
+        // Skip empty chunks
+        if (chunk.trim().isEmpty) continue;
+
+        // Handle SSE data lines
+        if (chunk.startsWith('data: ')) {
+          final data = chunk.substring(6).trim();
+
+          // Check for stream completion
+          if (data == '[DONE]') {
+            AppLogger.debug('SSE stream completed successfully');
+            break;
+          }
+
+          // Skip keep-alive or empty data
+          if (data.isEmpty || data == '{}') continue;
+
+          try {
+            final json = repairJson(data);
+
+            // Check for usage information first (sent at end of stream)
+            final usage = json['usage'];
+            if (usage != null && usage is Map<String, dynamic>) {
+              final promptTokens = usage['prompt_tokens'] as int?;
+              final completionTokens = usage['completion_tokens'] as int?;
+              if (promptTokens != null || completionTokens != null) {
+                onUsageReceived?.call(promptTokens, completionTokens);
+                yield StreamingChunk.usage(
+                  promptTokens: promptTokens,
+                  completionTokens: completionTokens,
+                );
+              }
+            }
+
+            // Try Anthropic-style parsing first (structured events)
+            final anthropicResult = _tryParseAnthropicStyle(json);
+            if (anthropicResult != null) {
+              yield anthropicResult;
+              continue;
+            }
+
+            // Fall back to OpenAI-style parsing
+            final delta = json['choices']?[0]?['delta'];
+
+            // Handle both legacy string content and new array-of-parts format.
+            // For text completions (/completions endpoint), fall back to choices[0].text.
+            var content = _extractContentText(delta?['content']);
+            if (content.isEmpty) {
+              content = json['choices']?[0]?['text'] as String? ?? '';
+            }
+
+            if (content.isNotEmpty) {
+              // Try to parse thinking tokens from OpenAI-style content
+              yield* parseThinkingTokens(content, outputBuffer);
+            }
+          } catch (e) {
+            // Only log as malformed if this chunk doesn't contain usage information
+            // Usage-only chunks are valid even with empty choices
+            final hasUsage = data.contains('"usage"');
+            if (!hasUsage) {
+              // Truncate very long data strings to prevent logger issues
+              final truncatedData = data.length > 200
+                  ? '${data.substring(0, 200)}...'
+                  : data;
+              AppLogger.warning('Malformed SSE JSON chunk: $truncatedData', e);
+            }
+            continue;
+          }
+        }
+        // Handle SSE event types if needed
+        else if (chunk.startsWith('event: ')) {
+          final eventType = chunk.substring(7).trim();
+          AppLogger.debug('SSE event: $eventType');
+        }
+        // Handle potential errors from server
+        else if (chunk.startsWith('error: ')) {
+          final errorMsg = chunk.substring(7).trim();
+          AppLogger.error('SSE stream error: $errorMsg');
+          throw Exception('SSE stream error: $errorMsg');
+        }
+      }
+    } on DioException catch (e) {
+      if (e.type == DioExceptionType.cancel || CancelToken.isCancel(e)) {
+        AppLogger.debug('SSE stream cancelled by user');
+        return;
+      }
+      rethrow;
+    } catch (e) {
+      final message = e.toString().toLowerCase();
+      if (message.contains('request cancelled') ||
+          message.contains('request canceled') ||
+          message.contains('manually cancelled') ||
+          message.contains('manually canceled')) {
+        AppLogger.debug('SSE stream cancelled by user');
+        return;
+      }
+      rethrow;
+    }
+  }
+
+  /// Try to parse Anthropic-style thinking tokens
+  StreamingChunk? _tryParseAnthropicStyle(dynamic json) {
+    final delta = json['delta'];
+    if (delta == null) return null;
+
+    // Check for thinking delta
+    if (delta['type'] == 'thinking_delta') {
+      final thinkingContent = delta['thinking'] as String?;
+      if (thinkingContent != null && thinkingContent.isNotEmpty) {
+        return StreamingChunk.thinking(thinkingContent);
+      }
+    }
+    // Check for text delta
+    else if (delta['type'] == 'text_delta' || delta['text'] != null) {
+      final content = delta['text'] as String?;
+      if (content != null && content.isNotEmpty) {
+        return StreamingChunk.text(content);
+      }
+    }
+
+    return null; // Not Anthropic format
+  }
+
+  /// Parse thinking tokens from content using the configured parser
+  Stream<StreamingChunk> parseThinkingTokens(String content, StringBuffer outputBuffer) async* {
+    yield* _thinkingParser.parse(content, outputBuffer);
+  }
+
+  @override
+  Future<List<String>> fetchModels() async {
+    final response = await retryWithBackoff(() => dio.get(modelsEndpoint));
+    if (response.statusCode == 200) {
+      final data = response.data['data'] as List;
+      final models = data.map((m) => m['id'] as String).toList();
+      return models;
+    }
+    // This should not be reached due to DioException handling in retryWithBackoff
+    throw Exception(ErrorMessages.modelsFetchFailed);
+  }
+
+  /// Extract textual content from delta formats (string or list of parts)
+  String _extractContentText(dynamic content) {
+    if (content == null) return '';
+
+    // Simple string content
+    if (content is String) return content;
+
+    // Array-of-parts format from some providers/models
+    if (content is List) {
+      final buffer = StringBuffer();
+      for (final part in content) {
+        if (part is Map<String, dynamic>) {
+          final text = part['text'] as String?;
+          if (text != null) buffer.write(text);
+        }
+      }
+      return buffer.toString();
+    }
+
+    // Fallback to toString
+    return content.toString();
+  }
+}

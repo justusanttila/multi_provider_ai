@@ -1,0 +1,135 @@
+/// API configuration constants
+class ApiConfig {
+  // OpenAI
+  static const String openaiBaseUrl = 'https://api.openai.com/v1';
+  static const String openaiDefaultModel = '';
+
+  // Grok
+  static const String grokBaseUrl = 'https://api.x.ai/v1';
+  static const String grokDefaultModel = '';
+
+  // OpenAI Compatible (formerly Kobold)
+  static const String openaiCompatibleDefaultModel = '';
+
+  // Venice
+  static const String veniceBaseUrl = 'https://api.venice.ai/api/v1';
+  static const String veniceDefaultModel = '';
+
+  // Anthropic
+  static const String anthropicBaseUrl = 'https://api.anthropic.com/v1';
+  static const String anthropicDefaultModel = '';
+
+  // Google
+  static const String googleBaseUrl = 'https://generativelanguage.googleapis.com/v1beta';
+  static const String googleDefaultModel = '';
+
+  // Mistral
+  static const String mistralBaseUrl = 'https://api.mistral.ai/v1';
+  static const String mistralDefaultModel = '';
+
+  // Cohere
+  static const String cohereBaseUrl = 'https://api.cohere.ai/v1';
+  static const String cohereDefaultModel = '';
+
+  // OpenRouter
+  static const String openrouterBaseUrl = 'https://openrouter.ai/api/v1';
+  static const String openrouterDefaultModel = '';
+
+  // Together AI
+  static const String togetherBaseUrl = 'https://api.together.xyz/v1';
+  static const String togetherDefaultModel = '';
+
+  // Groq
+  static const String groqBaseUrl = 'https://api.groq.com/openai/v1';
+  static const String groqDefaultModel = '';
+
+  // Replicate
+  static const String replicateBaseUrl = 'https://api.replicate.com/v1';
+  static const String replicateDefaultModel = '';
+
+  // Hugging Face
+  static const String huggingfaceBaseUrl = 'https://api-inference.huggingface.co/models';
+  static const String huggingfaceDefaultModel = '';
+
+  // Azure OpenAI
+  static const String azureOpenaiDefaultModel = '';
+
+  // AWS Bedrock
+  static const String bedrockDefaultModel = '';
+
+  // DeepSeek
+  static const String deepseekBaseUrl = 'https://api.deepseek.com/v1';
+  static const String deepseekDefaultModel = '';
+
+  // Chat endpoints
+  static const String chatCompletionsEndpoint = '/chat/completions';
+  static const String modelsEndpoint = '/models';
+
+  // Defaults
+  static const double defaultTemperature = 0.7;
+  static const int defaultMaxTokens = 4096;
+}
+
+/// API backend enum
+enum ApiBackend {
+  anthropic,
+  bedrock,
+  azureOpenai,
+  cohere,
+  deepseek,
+  google,
+  groq,
+  grok,
+  huggingface,
+  mistral,
+  openai,
+  openaicompatible,
+  openrouter,
+  replicate,
+  together,
+  venice;
+
+  String get displayName {
+    switch (this) {
+      case ApiBackend.anthropic:
+        return 'Anthropic';
+      case ApiBackend.bedrock:
+        return 'AWS Bedrock';
+      case ApiBackend.azureOpenai:
+        return 'Azure OpenAI';
+      case ApiBackend.cohere:
+        return 'Cohere';
+      case ApiBackend.deepseek:
+        return 'DeepSeek';
+      case ApiBackend.google:
+        return 'Google Gemini';
+      case ApiBackend.groq:
+        return 'Groq';
+      case ApiBackend.grok:
+        return 'Grok';
+      case ApiBackend.huggingface:
+        return 'Hugging Face';
+      case ApiBackend.mistral:
+        return 'Mistral AI';
+      case ApiBackend.openai:
+        return 'OpenAI';
+      case ApiBackend.openaicompatible:
+        return 'OpenAI Compatible';
+      case ApiBackend.openrouter:
+        return 'OpenRouter';
+      case ApiBackend.replicate:
+        return 'Replicate';
+      case ApiBackend.together:
+        return 'Together AI';
+      case ApiBackend.venice:
+        return 'Venice';
+    }
+  }
+
+  static ApiBackend fromString(String value) {
+    return ApiBackend.values.firstWhere(
+      (e) => e.name == value,
+      orElse: () => ApiBackend.openai,
+    );
+  }
+}
