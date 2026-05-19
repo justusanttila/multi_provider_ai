@@ -29,7 +29,7 @@ class OpenaiCompatibleService extends BaseStreamingAiService {
             receiveTimeout: const Duration(seconds: 30),
           ),
         ),
-        thinkingConfig: ThinkingTokenConfig.xmlThinkTags, // Configure for <think> tags
+        thinkingConfig: ThinkingTokenConfig.none, // Auto-detect thinking format at runtime
       );
 
   @override
@@ -131,6 +131,8 @@ class OpenaiCompatibleService extends BaseStreamingAiService {
           // Check for stream completion
           if (data == '[DONE]') {
             AppLogger.debug('SSE stream completed successfully');
+            yield* flushPendingThinkingProbe(outputBuffer);
+            yield* flushPendingParserBuffer(outputBuffer);
             break;
           }
 
@@ -140,6 +142,18 @@ class OpenaiCompatibleService extends BaseStreamingAiService {
           try {
             final json = repairJson(data);
             final delta = json['choices']?[0]?['delta'];
+
+            // Some servers (e.g. llama.cpp with Gemma4 thinking via chat/completions)
+            // expose reasoning/thinking in a separate delta field rather than inline
+            // in delta.content.  Check these fields first and emit as thinking chunks
+            // directly, bypassing the tag-based parser.
+            final reasoningContent =
+                delta?['reasoning_content'] as String? ??
+                delta?['reasoning'] as String? ??
+                delta?['thinking'] as String?;
+            if (reasoningContent != null && reasoningContent.isNotEmpty) {
+              yield StreamingChunk.thinking(reasoningContent);
+            }
 
             // For chat completions (/chat/completions): delta.content
             // For text completions (/completions): choices[0].text
@@ -170,6 +184,11 @@ class OpenaiCompatibleService extends BaseStreamingAiService {
           throw Exception('Stream error: $errorMsg');
         }
       }
+
+      // Flush any buffered probe text when the stream ends naturally without
+      // an explicit [DONE] marker.
+      yield* flushPendingThinkingProbe(outputBuffer);
+      yield* flushPendingParserBuffer(outputBuffer);
     } on DioException catch (e) {
       if (e.type == DioExceptionType.cancel || CancelToken.isCancel(e)) {
         AppLogger.debug('SSE stream cancelled by user');

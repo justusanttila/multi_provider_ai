@@ -16,12 +16,58 @@ import './thinking_token_parser.dart';
 /// Base class for AI services that support streaming responses
 abstract class BaseStreamingAiService extends AiService {
   final Dio dio;
-  final ThinkingTokenParser _thinkingParser;
+  ThinkingTokenParser _thinkingParser;
+  List<String>? _stopTokens;
+  final StringBuffer _autoDetectProbeBuffer = StringBuffer();
+  static const int _autoDetectHoldLimit = 128;
+  static const int _autoDetectTailKeep = 32;
 
-  BaseStreamingAiService(this.dio, {ThinkingTokenConfig? thinkingConfig})
-    : _thinkingParser = ThinkingTokenParser(thinkingConfig ?? ThinkingTokenConfig.none) {
+  BaseStreamingAiService(this.dio, {ThinkingTokenConfig? thinkingConfig, List<String>? stopTokens})
+    : _thinkingParser = ThinkingTokenParser(thinkingConfig ?? ThinkingTokenConfig.none),
+      _stopTokens = stopTokens {
     dio.options.validateStatus = (status) =>
         status != null && status >= 200 && status < 300;
+  }
+
+  /// Override the thinking-token config and/or stop tokens post-construction.
+  /// Called by [AiServiceFactory] when the user's message format implies
+  /// a specific thinking format (e.g., Gemma 4 → gemma4ChannelTags).
+  void applyConfig({ThinkingTokenConfig? thinkingConfig, List<String>? stopTokens}) {
+    if (thinkingConfig != null) {
+      _thinkingParser = ThinkingTokenParser(thinkingConfig);
+      _autoDetectProbeBuffer.clear();
+    }
+    if (stopTokens != null) {
+      _stopTokens = stopTokens;
+    }
+  }
+
+  Stream<StreamingChunk> _flushAutoDetectProbe(StringBuffer outputBuffer) async* {
+    if (_autoDetectProbeBuffer.isEmpty) {
+      return;
+    }
+    final buffered = _autoDetectProbeBuffer.toString();
+    _autoDetectProbeBuffer.clear();
+
+    if (_thinkingParser.config.format == ThinkingTokenFormat.none) {
+      outputBuffer.write(buffered);
+      yield StreamingChunk.text(buffered);
+      return;
+    }
+
+    yield* _thinkingParser.parse(buffered, outputBuffer);
+  }
+
+  /// Flush buffered content that was held for runtime thinking-format
+  /// auto-detection.
+  Stream<StreamingChunk> flushPendingThinkingProbe(StringBuffer outputBuffer) async* {
+    yield* _flushAutoDetectProbe(outputBuffer);
+  }
+
+  /// Flush any bytes still held inside the thinking-token parser's split-tag
+  /// guard buffer.  Must be called after the SSE stream ends.
+  Stream<StreamingChunk> flushPendingParserBuffer(StringBuffer outputBuffer) async* {
+    yield* _thinkingParser.flushRemaining(outputBuffer);
   }
 
   /// Count tokens in text using tiktoken
@@ -88,13 +134,17 @@ abstract class BaseStreamingAiService extends AiService {
     required int maxTokens,
     required bool stream,
   }) {
-    return {
+    final payload = <String, dynamic>{
       'model': model,
       'prompt': prompt,
       'temperature': temperature,
       'max_tokens': maxTokens,
       'stream': stream,
     };
+    if (_stopTokens != null && _stopTokens!.isNotEmpty) {
+      payload['stop'] = _stopTokens;
+    }
+    return payload;
   }
 
   /// Get the models endpoint
@@ -257,6 +307,8 @@ abstract class BaseStreamingAiService extends AiService {
           // Check for stream completion
           if (data == '[DONE]') {
             AppLogger.debug('SSE stream completed successfully');
+            yield* _flushAutoDetectProbe(outputBuffer);
+            yield* _thinkingParser.flushRemaining(outputBuffer);
             break;
           }
 
@@ -289,6 +341,15 @@ abstract class BaseStreamingAiService extends AiService {
 
             // Fall back to OpenAI-style parsing
             final delta = json['choices']?[0]?['delta'];
+
+            // Some servers expose reasoning/thinking in a separate delta field.
+            final reasoningContent =
+                delta?['reasoning_content'] as String? ??
+                delta?['reasoning'] as String? ??
+                delta?['thinking'] as String?;
+            if (reasoningContent != null && reasoningContent.isNotEmpty) {
+              yield StreamingChunk.thinking(reasoningContent);
+            }
 
             // Handle both legacy string content and new array-of-parts format.
             // For text completions (/completions endpoint), fall back to choices[0].text.
@@ -327,6 +388,10 @@ abstract class BaseStreamingAiService extends AiService {
           throw Exception('SSE stream error: $errorMsg');
         }
       }
+
+      // Flush any leftover probe content if the stream ended without [DONE].
+      yield* _flushAutoDetectProbe(outputBuffer);
+      yield* _thinkingParser.flushRemaining(outputBuffer);
     } on DioException catch (e) {
       if (e.type == DioExceptionType.cancel || CancelToken.isCancel(e)) {
         AppLogger.debug('SSE stream cancelled by user');
@@ -371,6 +436,43 @@ abstract class BaseStreamingAiService extends AiService {
 
   /// Parse thinking tokens from content using the configured parser
   Stream<StreamingChunk> parseThinkingTokens(String content, StringBuffer outputBuffer) async* {
+    if (_thinkingParser.config.format != ThinkingTokenFormat.none &&
+        _autoDetectProbeBuffer.isNotEmpty) {
+      yield* _flushAutoDetectProbe(outputBuffer);
+    }
+
+    if (_thinkingParser.config.format == ThinkingTokenFormat.none) {
+      _autoDetectProbeBuffer.write(content);
+      final probe = _autoDetectProbeBuffer.toString();
+      final detectedFormat = ThinkingTokenParser.detectFormat(probe);
+
+      if (detectedFormat != ThinkingTokenFormat.none) {
+        _thinkingParser = ThinkingTokenParser(
+          ThinkingTokenParser.configForFormat(detectedFormat),
+        );
+        _autoDetectProbeBuffer.clear();
+        yield* _thinkingParser.parse(probe, outputBuffer);
+        return;
+      }
+
+      if (probe.length <= _autoDetectHoldLimit) {
+        return;
+      }
+
+      final emitLength = probe.length - _autoDetectTailKeep;
+      if (emitLength > 0) {
+        final emitText = probe.substring(0, emitLength);
+        outputBuffer.write(emitText);
+        yield StreamingChunk.text(emitText);
+
+        final tail = probe.substring(emitLength);
+        _autoDetectProbeBuffer
+          ..clear()
+          ..write(tail);
+      }
+      return;
+    }
+
     yield* _thinkingParser.parse(content, outputBuffer);
   }
 

@@ -1,5 +1,7 @@
 import '../constants/api_config.dart';
 import './ai_service.dart';
+import './base_ai_service.dart';
+import './thinking_token_parser.dart';
 import './shared/backend_config.dart';
 import './shared/auth_strategies.dart';
 import './backends/openai_service.dart';
@@ -21,14 +23,29 @@ import './backends/deepseek_service.dart';
 
 /// Factory for creating AI service instances
 class AiServiceFactory {
-  /// Create an AI service for the specified backend
+  /// Create an AI service for the specified backend.
+  ///
+  /// Pass [thinkingConfig] and/or [stopTokens] to override the service's
+  /// defaults after construction (e.g. Gemma 4 → gemma4ChannelTags + `<turn|>`
+  /// stop token).
   static AiService createService({
     required ApiBackend backend,
     String? apiKey,
     String? baseUrl,
+    ThinkingTokenConfig? thinkingConfig,
+    List<String>? stopTokens,
   }) {
     final config = BackendConfig.forBackend(backend);
+    final raw = _rawService(backend: backend, apiKey: apiKey, baseUrl: baseUrl, config: config);
+    return _configured(raw, thinkingConfig, stopTokens);
+  }
 
+  static AiService _rawService({
+    required ApiBackend backend,
+    String? apiKey,
+    String? baseUrl,
+    required BackendConfig config,
+  }) {
     switch (backend) {
       case ApiBackend.openai:
         return OpenAIService(
@@ -111,6 +128,21 @@ class AiServiceFactory {
           baseUrl: baseUrl ?? config.baseUrl,
         );
     }
+  }
+
+  /// Apply an optional [thinkingConfig] and/or [stopTokens] override to a
+  /// service after construction, if the service supports it.
+  static AiService _configured(
+    AiService service,
+    ThinkingTokenConfig? thinkingConfig,
+    List<String>? stopTokens,
+  ) {
+    if ((thinkingConfig != null || stopTokens != null) &&
+        service is BaseStreamingAiService) {
+      service.applyConfig(
+          thinkingConfig: thinkingConfig, stopTokens: stopTokens);
+    }
+    return service;
   }
 
   /// Get the default model for a backend

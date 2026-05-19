@@ -77,7 +77,7 @@ class ThinkingTokenConfig {
   );
 
   static const gemma4ChannelTags = ThinkingTokenConfig._(
-    startTag: '<|channel>thought\n',
+    startTag: '<|channel>thought',
     endTag: '<channel|>',
     format: ThinkingTokenFormat.gemma4ChannelTags,
   );
@@ -122,7 +122,77 @@ class ThinkingTokenParser {
     }
   }
 
-  /// Parse XML-style thinking tags (`<think>...</think>` or `<thinking>...</thinking>`)
+  /// Number of tail characters to retain in the pending buffer so that a tag
+  /// split across two consecutive SSE chunks can still be recognised.
+  int get _tagTailLength {
+    final start = _maxStartTagLength;
+    final end = config.endTag.length;
+    final max = start > end ? start : end;
+    return max > 0 ? max - 1 : 0;
+  }
+
+  int get _maxStartTagLength {
+    var max = 0;
+    for (final tag in _startTagCandidates) {
+      if (tag.length > max) {
+        max = tag.length;
+      }
+    }
+    return max;
+  }
+
+  List<String> get _startTagCandidates {
+    if (config.format != ThinkingTokenFormat.gemma4ChannelTags) {
+      return config.startTag.isEmpty ? const [] : [config.startTag];
+    }
+
+    // Gemma-family backends are not fully consistent here. In the wild we
+    // can see optional pipes and optional newline after "thought".
+    final candidates = <String>[
+      config.startTag,
+      '<|channel>thought',
+      '<|channel>thought\n',
+      '<|channel|>thought',
+      '<|channel|>thought\n',
+    ];
+
+    final unique = <String>[];
+    for (final tag in candidates) {
+      if (tag.isNotEmpty && !unique.contains(tag)) {
+        unique.add(tag);
+      }
+    }
+    return unique;
+  }
+
+  (int, int) _findStartTag(String fullContent, int fromIndex) {
+    var bestIndex = -1;
+    var bestLength = 0;
+
+    for (final candidate in _startTagCandidates) {
+      final index = fullContent.indexOf(candidate, fromIndex);
+      if (index == -1) {
+        continue;
+      }
+      if (bestIndex == -1 || index < bestIndex) {
+        bestIndex = index;
+        bestLength = candidate.length;
+      }
+    }
+
+    return (bestIndex, bestLength);
+  }
+
+  /// Parse XML-style thinking tags (`<think>...</think>` or `<thinking>...</thinking>`).
+  ///
+  /// Also handles the "orphaned end-tag" pattern used by Gemma 4 when the
+  /// model emits thinking content without the proper start token:
+  ///   `[thinking content]<channel|>[response]`
+  /// In that case every byte before the first end-tag is yielded as a
+  /// [StreamingChunk.thinking] chunk.
+  ///
+  /// Tags that straddle two consecutive SSE chunks are handled by keeping the
+  /// last ([_tagTailLength]) bytes of the accumulated buffer across calls.
   Stream<StreamingChunk> _parseXmlTags(String content, StringBuffer outputBuffer) async* {
     // Add new content to pending buffer
     _pendingContent.write(content);
@@ -133,46 +203,101 @@ class ThinkingTokenParser {
     while (processedIndex < fullContent.length) {
       if (!_isInThinkingMode) {
         // Looking for start of thinking block
-        final startIndex = fullContent.indexOf(config.startTag, processedIndex);
-        if (startIndex == -1) {
-          // No thinking block found, yield all remaining content as text
-          final remainingText = fullContent.substring(processedIndex);
-          if (remainingText.isNotEmpty) {
-            outputBuffer.write(remainingText);
-            yield StreamingChunk.text(remainingText);
+        final (startIndex, startTagLength) = _findStartTag(fullContent, processedIndex);
+
+        // Also look for an orphaned end-tag (thinking content without the
+        // corresponding start token).
+        final orphanEndIndex = config.endTag.isNotEmpty
+            ? fullContent.indexOf(config.endTag, processedIndex)
+            : -1;
+
+        if (startIndex == -1 && orphanEndIndex == -1) {
+          // No tags found at all.
+          // Emit everything except the last _tagTailLength characters so that
+          // a tag prefix at the very end of this buffer can be detected once
+          // the next chunk arrives and completes it.
+          final tailLength = _tagTailLength;
+          final available = fullContent.length - processedIndex;
+          final safeLength = available - tailLength;
+
+          if (safeLength > 0) {
+            final textToEmit = fullContent.substring(
+                processedIndex, processedIndex + safeLength);
+            outputBuffer.write(textToEmit);
+            yield StreamingChunk.text(textToEmit);
+            processedIndex += safeLength;
           }
+
+          // Keep potential tag-prefix tail in buffer for the next chunk.
           _pendingContent.clear();
+          if (processedIndex < fullContent.length) {
+            _pendingContent.write(fullContent.substring(processedIndex));
+          }
           return;
         }
 
-        // Yield text before thinking block
-        if (startIndex > processedIndex) {
-          final textBefore = fullContent.substring(processedIndex, startIndex);
-          if (textBefore.isNotEmpty) {
-            outputBuffer.write(textBefore);
-            yield StreamingChunk.text(textBefore);
-          }
-        }
+        // Determine which tag comes first.
+        final orphanFirst = orphanEndIndex != -1 &&
+            (startIndex == -1 || orphanEndIndex < startIndex);
 
-        // Enter thinking mode
-        _isInThinkingMode = true;
-        processedIndex = startIndex + config.startTag.length;
+        if (orphanFirst) {
+          // Orphaned end-tag: treat content before it as thinking (the model
+          // emitted its reasoning without the opening start token).
+          final orphanedContent =
+              fullContent.substring(processedIndex, orphanEndIndex);
+          if (orphanedContent.isNotEmpty) {
+            yield StreamingChunk.thinking(orphanedContent);
+          }
+          _isInThinkingMode = false;
+          processedIndex = orphanEndIndex + config.endTag.length;
+          // Continue the loop – remaining content is processed as text (or
+          // the next thinking block if the model emits another one).
+        } else {
+          // Normal start-tag found first.
+          // Yield text before thinking block.
+          if (startIndex > processedIndex) {
+            final textBefore =
+                fullContent.substring(processedIndex, startIndex);
+            if (textBefore.isNotEmpty) {
+              outputBuffer.write(textBefore);
+              yield StreamingChunk.text(textBefore);
+            }
+          }
+
+          // Enter thinking mode
+          _isInThinkingMode = true;
+          processedIndex = startIndex + startTagLength;
+        }
       } else {
         // In thinking mode, looking for end of thinking block
         final endIndex = fullContent.indexOf(config.endTag, processedIndex);
         if (endIndex == -1) {
-          // Thinking block not complete yet, yield all remaining content as thinking
-          final thinkingContent = fullContent.substring(processedIndex);
-          if (thinkingContent.isNotEmpty) {
-            yield StreamingChunk.thinking(thinkingContent);
+          // End-tag not yet received.
+          // Emit safe thinking content but keep the last (endTag.length - 1)
+          // bytes in the buffer so that a tag split across two chunks is
+          // still detected correctly.
+          final tailLength = config.endTag.length > 0
+              ? config.endTag.length - 1
+              : 0;
+          final remaining = fullContent.substring(processedIndex);
+          final safeLength = remaining.length - tailLength;
+
+          if (safeLength > 0) {
+            yield StreamingChunk.thinking(remaining.substring(0, safeLength));
           }
-          // Keep the remaining content in buffer for next chunk
+
+          // Keep potential partial end-tag in buffer.
+          final keepFrom = processedIndex + (safeLength > 0 ? safeLength : 0);
           _pendingContent.clear();
+          if (keepFrom < fullContent.length) {
+            _pendingContent.write(fullContent.substring(keepFrom));
+          }
           return;
         }
 
-        // Yield thinking content
-        final thinkingContent = fullContent.substring(processedIndex, endIndex);
+        // Yield thinking content up to the end-tag
+        final thinkingContent =
+            fullContent.substring(processedIndex, endIndex);
         if (thinkingContent.isNotEmpty) {
           yield StreamingChunk.thinking(thinkingContent);
         }
@@ -189,7 +314,9 @@ class ThinkingTokenParser {
 
   /// Auto-detect the thinking token format from a sample of content
   static ThinkingTokenFormat detectFormat(String sampleContent) {
-    if (sampleContent.contains('<|channel>thought') || sampleContent.contains('<channel|>')) {
+    if (sampleContent.contains('<|channel>thought') ||
+        sampleContent.contains('<|channel|>thought') ||
+        sampleContent.contains('<channel|>')) {
       return ThinkingTokenFormat.gemma4ChannelTags;
     }
     if (sampleContent.contains('<think>\n') || sampleContent.contains('\n</think>\n')) {
@@ -213,11 +340,11 @@ class ThinkingTokenParser {
   /// Create a parser with auto-detected format from sample content
   static ThinkingTokenParser autoDetect(String sampleContent) {
     final format = detectFormat(sampleContent);
-    return ThinkingTokenParser(_getConfigForFormat(format));
+    return ThinkingTokenParser(configForFormat(format));
   }
 
   /// Get the config for a given format
-  static ThinkingTokenConfig _getConfigForFormat(ThinkingTokenFormat format) {
+  static ThinkingTokenConfig configForFormat(ThinkingTokenFormat format) {
     switch (format) {
       case ThinkingTokenFormat.xmlThinkTags:
         return ThinkingTokenConfig.xmlThinkTags;
@@ -242,5 +369,24 @@ class ThinkingTokenParser {
   void reset() {
     _isInThinkingMode = false;
     _pendingContent.clear();
+  }
+
+  /// Flush any content still held in the pending buffer.
+  ///
+  /// Must be called when the SSE stream ends so that the tail bytes kept
+  /// for split-tag detection are not silently discarded.  If the parser is
+  /// still in thinking mode the remaining content is emitted as thinking;
+  /// otherwise it is emitted as text and appended to [outputBuffer].
+  Stream<StreamingChunk> flushRemaining(StringBuffer outputBuffer) async* {
+    if (_pendingContent.isEmpty) return;
+    final remaining = _pendingContent.toString();
+    _pendingContent.clear();
+    if (_isInThinkingMode) {
+      _isInThinkingMode = false;
+      yield StreamingChunk.thinking(remaining);
+    } else {
+      outputBuffer.write(remaining);
+      yield StreamingChunk.text(remaining);
+    }
   }
 }
