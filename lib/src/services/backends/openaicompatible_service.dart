@@ -192,6 +192,7 @@ class OpenaiCompatibleService extends BaseStreamingAiService {
     } on DioException catch (e) {
       if (e.type == DioExceptionType.cancel || CancelToken.isCancel(e)) {
         AppLogger.debug('SSE stream cancelled by user');
+        resetStreamingState();
         return;
       }
       rethrow;
@@ -202,6 +203,7 @@ class OpenaiCompatibleService extends BaseStreamingAiService {
           message.contains('manually cancelled') ||
           message.contains('manually canceled')) {
         AppLogger.debug('SSE stream cancelled by user');
+        resetStreamingState();
         return;
       }
       rethrow;

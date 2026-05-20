@@ -21,6 +21,16 @@ abstract class BaseStreamingAiService extends AiService {
   final StringBuffer _autoDetectProbeBuffer = StringBuffer();
   static const int _autoDetectHoldLimit = 128;
   static const int _autoDetectTailKeep = 32;
+  String _streamStopTokenCarry = '';
+
+  // Model-specific end delimiters that should never be surfaced in UI text.
+  static const List<String> _specialEndTokens = <String>[
+    '<|im_end|>',
+    '<|end_of_turn|>',
+    '<end_of_turn>',
+    '<|eot_id|>',
+    '</s>',
+  ];
 
   BaseStreamingAiService(this.dio, {ThinkingTokenConfig? thinkingConfig, List<String>? stopTokens})
     : _thinkingParser = ThinkingTokenParser(thinkingConfig ?? ThinkingTokenConfig.none),
@@ -42,6 +52,16 @@ abstract class BaseStreamingAiService extends AiService {
     }
   }
 
+  /// Reset per-stream parser buffers/state.
+  ///
+  /// This must be called at the start of each new stream and when a stream is
+  /// cancelled, otherwise buffered tail bytes can leak into subsequent outputs.
+  void resetStreamingState() {
+    _thinkingParser.reset();
+    _autoDetectProbeBuffer.clear();
+    _streamStopTokenCarry = '';
+  }
+
   Stream<StreamingChunk> _flushAutoDetectProbe(StringBuffer outputBuffer) async* {
     if (_autoDetectProbeBuffer.isEmpty) {
       return;
@@ -56,6 +76,82 @@ abstract class BaseStreamingAiService extends AiService {
     }
 
     yield* _thinkingParser.parse(buffered, outputBuffer);
+  }
+
+  String _stripSpecialEndTokens(String input) {
+    var output = input;
+    for (final token in _specialEndTokens) {
+      if (output.contains(token)) {
+        output = output.replaceAll(token, '');
+      }
+    }
+    return output;
+  }
+
+  int _trailingPartialTokenLength(String text) {
+    if (text.isEmpty) {
+      return 0;
+    }
+
+    var longest = 0;
+    for (final token in _specialEndTokens) {
+      final maxCheck = token.length - 1;
+      if (maxCheck <= 0) {
+        continue;
+      }
+
+      final upper = text.length < maxCheck ? text.length : maxCheck;
+      for (var len = upper; len > 0; len--) {
+        if (text.endsWith(token.substring(0, len))) {
+          if (len > longest) {
+            longest = len;
+          }
+          break;
+        }
+      }
+    }
+
+    return longest;
+  }
+
+  String _sanitizeStreamTextChunk(String input, {required bool flush}) {
+    final combined = '$_streamStopTokenCarry$input';
+    if (combined.isEmpty) {
+      return '';
+    }
+
+    var cleaned = _stripSpecialEndTokens(combined);
+
+    if (flush) {
+      _streamStopTokenCarry = '';
+      return cleaned;
+    }
+
+    final trailingPartialLength = _trailingPartialTokenLength(cleaned);
+    if (trailingPartialLength > 0) {
+      final split = cleaned.length - trailingPartialLength;
+      _streamStopTokenCarry = cleaned.substring(split);
+      cleaned = cleaned.substring(0, split);
+    } else {
+      _streamStopTokenCarry = '';
+    }
+
+    return cleaned;
+  }
+
+  StreamingChunk? _sanitizeChunk(StreamingChunk chunk, {required bool flush}) {
+    if (chunk.type != ChunkType.text || chunk.textContent == null) {
+      return chunk;
+    }
+
+    final sanitized = _sanitizeStreamTextChunk(
+      chunk.textContent!,
+      flush: flush,
+    );
+    if (sanitized.isEmpty) {
+      return null;
+    }
+    return StreamingChunk.text(sanitized);
   }
 
   /// Flush buffered content that was held for runtime thinking-format
@@ -191,11 +287,12 @@ abstract class BaseStreamingAiService extends AiService {
       MessagesContext() => choices.first['message']['content'] as String? ?? '',
       PromptContext() => choices.first['text'] as String? ?? '',
     };
-    final outTokens = countTokens(output);
+    final sanitizedOutput = _stripSpecialEndTokens(output);
+    final outTokens = countTokens(sanitizedOutput);
 
     await TokenHistoryService.addCall(inTokens, outTokens, type);
 
-    return output;
+    return sanitizedOutput;
   }
 
   @override
@@ -208,6 +305,7 @@ abstract class BaseStreamingAiService extends AiService {
     CancelToken? cancelToken,
     String type = 'unknown',
   }) async* {
+    resetStreamingState();
     final inTokens = countContextTokens(context);
     StringBuffer outputBuffer = StringBuffer();
     int? apiCompletionTokens;
@@ -307,8 +405,22 @@ abstract class BaseStreamingAiService extends AiService {
           // Check for stream completion
           if (data == '[DONE]') {
             AppLogger.debug('SSE stream completed successfully');
-            yield* _flushAutoDetectProbe(outputBuffer);
-            yield* _thinkingParser.flushRemaining(outputBuffer);
+            await for (final pending in _flushAutoDetectProbe(outputBuffer)) {
+              final sanitized = _sanitizeChunk(pending, flush: false);
+              if (sanitized != null) {
+                yield sanitized;
+              }
+            }
+            await for (final pending in _thinkingParser.flushRemaining(outputBuffer)) {
+              final sanitized = _sanitizeChunk(pending, flush: false);
+              if (sanitized != null) {
+                yield sanitized;
+              }
+            }
+            final trailing = _sanitizeStreamTextChunk('', flush: true);
+            if (trailing.isNotEmpty) {
+              yield StreamingChunk.text(trailing);
+            }
             break;
           }
 
@@ -335,7 +447,10 @@ abstract class BaseStreamingAiService extends AiService {
             // Try Anthropic-style parsing first (structured events)
             final anthropicResult = _tryParseAnthropicStyle(json);
             if (anthropicResult != null) {
-              yield anthropicResult;
+              final sanitized = _sanitizeChunk(anthropicResult, flush: false);
+              if (sanitized != null) {
+                yield sanitized;
+              }
               continue;
             }
 
@@ -360,7 +475,13 @@ abstract class BaseStreamingAiService extends AiService {
 
             if (content.isNotEmpty) {
               // Try to parse thinking tokens from OpenAI-style content
-              yield* parseThinkingTokens(content, outputBuffer);
+              await for (final parsedChunk
+                  in parseThinkingTokens(content, outputBuffer)) {
+                final sanitized = _sanitizeChunk(parsedChunk, flush: false);
+                if (sanitized != null) {
+                  yield sanitized;
+                }
+              }
             }
           } catch (e) {
             // Only log as malformed if this chunk doesn't contain usage information
@@ -390,11 +511,26 @@ abstract class BaseStreamingAiService extends AiService {
       }
 
       // Flush any leftover probe content if the stream ended without [DONE].
-      yield* _flushAutoDetectProbe(outputBuffer);
-      yield* _thinkingParser.flushRemaining(outputBuffer);
+      await for (final pending in _flushAutoDetectProbe(outputBuffer)) {
+        final sanitized = _sanitizeChunk(pending, flush: false);
+        if (sanitized != null) {
+          yield sanitized;
+        }
+      }
+      await for (final pending in _thinkingParser.flushRemaining(outputBuffer)) {
+        final sanitized = _sanitizeChunk(pending, flush: false);
+        if (sanitized != null) {
+          yield sanitized;
+        }
+      }
+      final trailing = _sanitizeStreamTextChunk('', flush: true);
+      if (trailing.isNotEmpty) {
+        yield StreamingChunk.text(trailing);
+      }
     } on DioException catch (e) {
       if (e.type == DioExceptionType.cancel || CancelToken.isCancel(e)) {
         AppLogger.debug('SSE stream cancelled by user');
+        resetStreamingState();
         return;
       }
       rethrow;
@@ -405,6 +541,7 @@ abstract class BaseStreamingAiService extends AiService {
           message.contains('manually cancelled') ||
           message.contains('manually canceled')) {
         AppLogger.debug('SSE stream cancelled by user');
+        resetStreamingState();
         return;
       }
       rethrow;
