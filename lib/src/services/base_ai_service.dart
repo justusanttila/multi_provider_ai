@@ -19,7 +19,6 @@ abstract class BaseStreamingAiService extends AiService {
   ThinkingTokenParser _thinkingParser;
   List<String>? _stopTokens;
   final StringBuffer _autoDetectProbeBuffer = StringBuffer();
-  static const int _autoDetectHoldLimit = 128;
   static const int _autoDetectTailKeep = 32;
   String _streamStopTokenCarry = '';
 
@@ -592,10 +591,17 @@ abstract class BaseStreamingAiService extends AiService {
         return;
       }
 
-      if (probe.length <= _autoDetectHoldLimit) {
+      // Fast path: if no tag prefix is present at all, there is nothing to
+      // auto-detect yet, so stream immediately without extra buffering.
+      if (!probe.contains('<')) {
+        outputBuffer.write(probe);
+        yield StreamingChunk.text(probe);
+        _autoDetectProbeBuffer.clear();
         return;
       }
 
+      // Keep only a small tail to preserve split-tag auto-detection across
+      // SSE chunks, but stream everything else immediately.
       final emitLength = probe.length - _autoDetectTailKeep;
       if (emitLength > 0) {
         final emitText = probe.substring(0, emitLength);
