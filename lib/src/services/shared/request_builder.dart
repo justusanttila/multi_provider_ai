@@ -54,31 +54,4 @@ class RequestBuilder {
 
     return payload;
   }
-
-  /// Build raw-prompt completion payload for the `/completions` endpoint.
-  ///
-  /// Used by non-standard formats (Vicuna, Apache, ChatML, Gemma 3/4) where
-  /// the full conversation has been pre-formatted into [prompt].
-  static Map<String, dynamic> buildPromptPayload({
-    required String prompt,
-    required String model,
-    required double temperature,
-    required int maxTokens,
-    required bool stream,
-    Map<String, dynamic>? extraParams,
-  }) {
-    final Map<String, dynamic> payload = {
-      'model': model,
-      'prompt': prompt,
-      'temperature': temperature,
-      'max_tokens': maxTokens,
-      'stream': stream,
-    };
-
-    if (extraParams != null) {
-      payload.addAll(extraParams);
-    }
-
-    return payload;
-  }
 }

@@ -60,7 +60,6 @@ class MockAiService implements AiService {
 
     final lastContent = switch (context) {
       MessagesContext(:final messages) => messages.last.content,
-      PromptContext(:final prompt) => prompt,
     };
     return 'Generated text for: $lastContent';
   }
@@ -129,7 +128,6 @@ What do you think of these? Do any of them spark ideas for your story, or would 
 
     final lastContent = switch (context) {
       MessagesContext(:final messages) => messages.last.content,
-      PromptContext(:final prompt) => prompt,
     };
     final text = 'Generated text for: $lastContent';
     final words = text.split(' ');

@@ -17,7 +17,6 @@ import './thinking_token_parser.dart';
 abstract class BaseStreamingAiService extends AiService {
   final Dio dio;
   ThinkingTokenParser _thinkingParser;
-  List<String>? _stopTokens;
   final StringBuffer _autoDetectProbeBuffer = StringBuffer();
   static const int _autoDetectTailKeep = 32;
   String _streamStopTokenCarry = '';
@@ -31,23 +30,18 @@ abstract class BaseStreamingAiService extends AiService {
     '</s>',
   ];
 
-  BaseStreamingAiService(this.dio, {ThinkingTokenConfig? thinkingConfig, List<String>? stopTokens})
-    : _thinkingParser = ThinkingTokenParser(thinkingConfig ?? ThinkingTokenConfig.none),
-      _stopTokens = stopTokens {
+  BaseStreamingAiService(this.dio, {ThinkingTokenConfig? thinkingConfig})
+    : _thinkingParser =
+          ThinkingTokenParser(thinkingConfig ?? ThinkingTokenConfig.none) {
     dio.options.validateStatus = (status) =>
         status != null && status >= 200 && status < 300;
   }
 
-  /// Override the thinking-token config and/or stop tokens post-construction.
-  /// Called by [AiServiceFactory] when the user's message format implies
-  /// a specific thinking format (e.g., Gemma 4 → gemma4ChannelTags).
-  void applyConfig({ThinkingTokenConfig? thinkingConfig, List<String>? stopTokens}) {
+  /// Override the thinking-token config post-construction.
+  void applyConfig({ThinkingTokenConfig? thinkingConfig}) {
     if (thinkingConfig != null) {
       _thinkingParser = ThinkingTokenParser(thinkingConfig);
       _autoDetectProbeBuffer.clear();
-    }
-    if (stopTokens != null) {
-      _stopTokens = stopTokens;
     }
   }
 
@@ -173,11 +167,10 @@ abstract class BaseStreamingAiService extends AiService {
     return TokenService.countChatMessagesTokens(messages);
   }
 
-  /// Count tokens for an [AIContextResult] (either messages or raw prompt).
+  /// Count tokens for an [AIContextResult].
   TokenCount countContextTokens(AIContextResult context) {
     return switch (context) {
       MessagesContext(:final messages) => countMessagesTokens(messages),
-      PromptContext(:final prompt) => countTokens(prompt),
     };
   }
 
@@ -218,30 +211,6 @@ abstract class BaseStreamingAiService extends AiService {
   /// Get the chat completions endpoint
   String getChatEndpoint(String model) => '/chat/completions';
 
-  /// Get the raw-prompt completions endpoint
-  String getCompletionEndpoint(String model) => '/completions';
-
-  /// Build a raw-prompt request payload for the `/completions` endpoint.
-  Map<String, dynamic> buildPromptRequestPayload({
-    required String prompt,
-    required String model,
-    required double temperature,
-    required int maxTokens,
-    required bool stream,
-  }) {
-    final payload = <String, dynamic>{
-      'model': model,
-      'prompt': prompt,
-      'temperature': temperature,
-      'max_tokens': maxTokens,
-      'stream': stream,
-    };
-    if (_stopTokens != null && _stopTokens!.isNotEmpty) {
-      payload['stop'] = _stopTokens;
-    }
-    return payload;
-  }
-
   /// Get the models endpoint
   String get modelsEndpoint => '/models';
 
@@ -254,38 +223,25 @@ abstract class BaseStreamingAiService extends AiService {
   }) async {
     final inTokens = countContextTokens(context);
 
-    final (endpoint, payload) = switch (context) {
-      MessagesContext(:final messages) => (
-          getChatEndpoint(model),
-          buildRequestPayload(
-            messages: messages,
-            model: model,
-            temperature: 0.6,
-            maxTokens: 4096,
-            stream: false,
-          ),
-        ),
-      PromptContext(:final prompt) => (
-          getCompletionEndpoint(model),
-          buildPromptRequestPayload(
-            prompt: prompt,
-            model: model,
-            temperature: 0.6,
-            maxTokens: 4096,
-            stream: false,
-          ),
-        ),
+    final messages = switch (context) {
+      MessagesContext(:final messages) => messages,
     };
+    final endpoint = getChatEndpoint(model);
+    final payload = buildRequestPayload(
+      messages: messages,
+      model: model,
+      temperature: 0.6,
+      maxTokens: 4096,
+      stream: false,
+    );
 
     final response = await retryWithBackoff(
       () => dio.post(endpoint, data: payload, cancelToken: cancelToken),
     );
 
     final choices = response.data['choices'] as List;
-    final output = switch (context) {
-      MessagesContext() => choices.first['message']['content'] as String? ?? '',
-      PromptContext() => choices.first['text'] as String? ?? '',
-    };
+    final output =
+        choices.first['message']['content'] as String? ?? '';
     final sanitizedOutput = _stripSpecialEndTokens(output);
     final outTokens = countTokens(sanitizedOutput);
 
@@ -309,28 +265,17 @@ abstract class BaseStreamingAiService extends AiService {
     StringBuffer outputBuffer = StringBuffer();
     int? apiCompletionTokens;
 
-    final (endpoint, payload) = switch (context) {
-      MessagesContext(:final messages) => (
-          getChatEndpoint(model),
-          buildRequestPayload(
-            messages: messages,
-            model: model,
-            temperature: temperature,
-            maxTokens: maxTokens,
-            stream: true,
-          ),
-        ),
-      PromptContext(:final prompt) => (
-          getCompletionEndpoint(model),
-          buildPromptRequestPayload(
-            prompt: prompt,
-            model: model,
-            temperature: temperature,
-            maxTokens: maxTokens,
-            stream: true,
-          ),
-        ),
+    final messages = switch (context) {
+      MessagesContext(:final messages) => messages,
     };
+    final endpoint = getChatEndpoint(model);
+    final payload = buildRequestPayload(
+      messages: messages,
+      model: model,
+      temperature: temperature,
+      maxTokens: maxTokens,
+      stream: true,
+    );
 
     try {
       final response = await retryWithBackoff(

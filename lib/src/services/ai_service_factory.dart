@@ -25,19 +25,17 @@ import './backends/deepseek_service.dart';
 class AiServiceFactory {
   /// Create an AI service for the specified backend.
   ///
-  /// Pass [thinkingConfig] and/or [stopTokens] to override the service's
-  /// defaults after construction (e.g. Gemma 4 → gemma4ChannelTags + `<turn|>`
-  /// stop token).
+  /// Pass [thinkingConfig] to override the service's parser config after
+  /// construction.
   static AiService createService({
     required ApiBackend backend,
     String? apiKey,
     String? baseUrl,
     ThinkingTokenConfig? thinkingConfig,
-    List<String>? stopTokens,
   }) {
     final config = BackendConfig.forBackend(backend);
     final raw = _rawService(backend: backend, apiKey: apiKey, baseUrl: baseUrl, config: config);
-    return _configured(raw, thinkingConfig, stopTokens);
+    return _configured(raw, thinkingConfig);
   }
 
   static AiService _rawService({
@@ -130,17 +128,14 @@ class AiServiceFactory {
     }
   }
 
-  /// Apply an optional [thinkingConfig] and/or [stopTokens] override to a
-  /// service after construction, if the service supports it.
+  /// Apply an optional [thinkingConfig] override to a service after
+  /// construction, if the service supports it.
   static AiService _configured(
     AiService service,
     ThinkingTokenConfig? thinkingConfig,
-    List<String>? stopTokens,
   ) {
-    if ((thinkingConfig != null || stopTokens != null) &&
-        service is BaseStreamingAiService) {
-      service.applyConfig(
-          thinkingConfig: thinkingConfig, stopTokens: stopTokens);
+    if (thinkingConfig != null && service is BaseStreamingAiService) {
+      service.applyConfig(thinkingConfig: thinkingConfig);
     }
     return service;
   }

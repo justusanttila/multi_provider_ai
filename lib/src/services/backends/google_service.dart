@@ -61,8 +61,6 @@ class GoogleService extends BaseStreamingAiService {
   }) async {
     final messages = switch (context) {
       MessagesContext(:final messages) => messages,
-      PromptContext(:final prompt) =>
-          [ChatMessage(content: prompt, role: 'user')],
     };
     final inTokens = countContextTokens(context);
 
@@ -110,8 +108,6 @@ class GoogleService extends BaseStreamingAiService {
   }) async* {
     final messages = switch (context) {
       MessagesContext(:final messages) => messages,
-      PromptContext(:final prompt) =>
-          [ChatMessage(content: prompt, role: 'user')],
     };
     final inTokens = countContextTokens(context);
     StringBuffer outputBuffer = StringBuffer();
