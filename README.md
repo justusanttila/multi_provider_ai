@@ -46,6 +46,29 @@ final service = AiServiceFactory.createService(
 );
 ```
 
+For Azure OpenAI, pass your Azure endpoint as `baseUrl` and use deployment
+name as `model` when generating text:
+
+```dart
+final service = AiServiceFactory.createService(
+  backend: ApiBackend.azureOpenai,
+  apiKey: 'azure-api-key',
+  baseUrl: 'https://YOUR_RESOURCE_NAME.openai.azure.com',
+);
+```
+
+For OpenRouter, provide optional app metadata so requests are clearly
+identified:
+
+```dart
+final service = AiServiceFactory.createService(
+  backend: ApiBackend.openrouter,
+  apiKey: 'sk-or-...',
+  openRouterAppName: 'My App',
+  openRouterSiteUrl: 'https://myapp.example',
+);
+```
+
 ### Build the AI context
 
 Use `ContextBuilder.buildAIContext` to prepare standard chat context before calling the service.

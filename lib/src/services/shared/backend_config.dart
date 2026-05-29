@@ -24,7 +24,7 @@ class BackendConfig {
         );
       case ApiBackend.bedrock:
         return BackendConfig(
-          baseUrl: '', // AWS Bedrock has complex auth
+          baseUrl: ApiConfig.bedrockBaseUrl,
           defaultModel: ApiConfig.bedrockDefaultModel,
           authStrategy: BearerAuthStrategy(),
         );

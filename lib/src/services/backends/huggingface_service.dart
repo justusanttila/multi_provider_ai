@@ -1,10 +1,9 @@
 import 'package:dio/dio.dart';
 import '../base_ai_service.dart';
-import '../../models/ai_context_result.dart';
 import '../../models/chat_message.dart';
 import '../../constants/api_config.dart';
 import '../shared/backend_config.dart';
-import '../../utils/token_history_service.dart';
+import '../shared/request_builder.dart';
 
 class HuggingFaceService extends BaseStreamingAiService {
   HuggingFaceService({String? baseUrl, required String apiKey})
@@ -14,7 +13,7 @@ class HuggingFaceService extends BaseStreamingAiService {
             baseUrl: baseUrl ?? BackendConfig.forBackend(ApiBackend.huggingface).baseUrl,
             headers: {
               'Content-Type': 'application/json',
-              'Authorization': 'Bearer $apiKey',
+              ...BackendConfig.forBackend(ApiBackend.huggingface).authStrategy.getHeaders(apiKey),
             },
           ),
         ),
@@ -28,57 +27,57 @@ class HuggingFaceService extends BaseStreamingAiService {
     required int maxTokens,
     required bool stream,
   }) {
-    // HuggingFace has a different format
-    final prompt = messages.map((m) => '${m.role}: ${m.content}').join('\n');
-    return {
-      'inputs': prompt,
-      'parameters': {
-        'max_new_tokens': maxTokens,
-        'temperature': temperature,
-        'do_sample': true,
-      },
-      'stream': stream,
-    };
-  }
-
-  @override
-  String getChatEndpoint(String model) => '/$model';
-
-  @override
-  Future<String> generateText(
-    AIContextResult context, {
-    required String model,
-    CancelToken? cancelToken,
-    String type = 'unknown',
-  }) async {
-    final messages = switch (context) {
-      MessagesContext(:final messages) => messages,
-    };
-    final inTokens = countContextTokens(context);
-
-    final response = await retryWithBackoff(
-      () => dio.post(
-        '/$model',
-        data: buildRequestPayload(
-          messages: messages,
-          model: model,
-          temperature: 0.6,
-          maxTokens: 4096,
-          stream: false,
-        ),
-        cancelToken: cancelToken,
-      ),
+    return RequestBuilder.buildChatPayloadWithStreamOptions(
+      messages: messages,
+      model: model,
+      temperature: temperature,
+      maxTokens: maxTokens,
+      stream: stream,
     );
-
-    final output = response.data[0]['generated_text'] ?? '';
-    final outTokens = countTokens(output);
-    await TokenHistoryService.addCall(inTokens, outTokens, type);
-    return output;
   }
 
   @override
   Future<List<String>> fetchModels() async {
-    // HuggingFace doesn't have a simple models endpoint for chat models
-    return ['microsoft/DialoGPT-medium', 'facebook/blenderbot-400M-distill', 'microsoft/DialoGPT-large'];
+    try {
+      final response = await retryWithBackoff(() => dio.get(modelsEndpoint));
+      final data = response.data;
+      List<dynamic> rawModels = const <dynamic>[];
+      if (data is Map<String, dynamic> && data['data'] is List) {
+        rawModels = data['data'] as List;
+      } else if (data is List) {
+        rawModels = data;
+      }
+
+      if (rawModels.isNotEmpty) {
+        final models = rawModels
+            .whereType<Map>()
+            .map((item) => Map<String, dynamic>.from(item))
+            .map((item) =>
+                item['id']?.toString() ??
+                item['model']?.toString() ??
+                item['name']?.toString() ??
+                '')
+            .where((id) => id.isNotEmpty)
+            .toSet()
+            .toList();
+
+        if (models.isNotEmpty) {
+          return models;
+        }
+      }
+
+      throw StateError('Hugging Face returned no models.');
+    } on DioException catch (e) {
+      final status = e.response?.statusCode;
+      final statusSuffix = status != null ? ' (HTTP $status)' : '';
+      throw Exception(
+        'Failed to fetch Hugging Face models$statusSuffix: ${e.message ?? 'Unknown error'}',
+      );
+    } catch (e) {
+      if (e is StateError) {
+        rethrow;
+      }
+      throw Exception('Failed to fetch Hugging Face models: $e');
+    }
   }
 }

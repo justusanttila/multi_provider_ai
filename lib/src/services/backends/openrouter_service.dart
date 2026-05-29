@@ -6,15 +6,22 @@ import '../shared/backend_config.dart';
 import '../shared/request_builder.dart';
 
 class OpenRouterService extends BaseStreamingAiService {
-  OpenRouterService({String? baseUrl, required String apiKey})
+  OpenRouterService({
+    String? baseUrl,
+    required String apiKey,
+    String? appName,
+    String? siteUrl,
+  })
     : super(
         Dio(
           BaseOptions(
             baseUrl: baseUrl ?? BackendConfig.forBackend(ApiBackend.openrouter).baseUrl,
             headers: {
               'Content-Type': 'application/json',
-              'HTTP-Referer': 'https://chapterai.app', // OpenRouter requires this
-              'X-Title': 'ChapterAI',
+              if (siteUrl != null && siteUrl.trim().isNotEmpty)
+                'HTTP-Referer': siteUrl.trim(),
+              if (appName != null && appName.trim().isNotEmpty)
+                'X-Title': appName.trim(),
               ...BackendConfig.forBackend(ApiBackend.openrouter).authStrategy.getHeaders(apiKey),
             },
           ),

@@ -31,10 +31,21 @@ class AiServiceFactory {
     required ApiBackend backend,
     String? apiKey,
     String? baseUrl,
+    String? openRouterAppName,
+    String? openRouterSiteUrl,
+    String azureApiVersion = '2024-02-15-preview',
     ThinkingTokenConfig? thinkingConfig,
   }) {
     final config = BackendConfig.forBackend(backend);
-    final raw = _rawService(backend: backend, apiKey: apiKey, baseUrl: baseUrl, config: config);
+    final raw = _rawService(
+      backend: backend,
+      apiKey: apiKey,
+      baseUrl: baseUrl,
+      config: config,
+      openRouterAppName: openRouterAppName,
+      openRouterSiteUrl: openRouterSiteUrl,
+      azureApiVersion: azureApiVersion,
+    );
     return _configured(raw, thinkingConfig);
   }
 
@@ -43,6 +54,9 @@ class AiServiceFactory {
     String? apiKey,
     String? baseUrl,
     required BackendConfig config,
+    String? openRouterAppName,
+    String? openRouterSiteUrl,
+    required String azureApiVersion,
   }) {
     switch (backend) {
       case ApiBackend.openai:
@@ -89,6 +103,8 @@ class AiServiceFactory {
         return OpenRouterService(
           apiKey: apiKey ?? '',
           baseUrl: baseUrl ?? config.baseUrl,
+          appName: openRouterAppName,
+          siteUrl: openRouterSiteUrl,
         );
       case ApiBackend.together:
         return TogetherService(
@@ -114,6 +130,7 @@ class AiServiceFactory {
         return AzureOpenAIService(
           apiKey: apiKey ?? '',
           baseUrl: baseUrl ?? config.baseUrl,
+          apiVersion: azureApiVersion,
         );
       case ApiBackend.bedrock:
         return BedrockService(

@@ -264,6 +264,9 @@ abstract class BaseStreamingAiService extends AiService {
     final inTokens = countContextTokens(context);
     StringBuffer outputBuffer = StringBuffer();
     int? apiCompletionTokens;
+    var usageChunkEmitted = false;
+    var wasCancelled = false;
+    var finalCompletionTokens = 0;
 
     final messages = switch (context) {
       MessagesContext(:final messages) => messages,
@@ -292,16 +295,22 @@ abstract class BaseStreamingAiService extends AiService {
 
       yield* parseSSEStream(response, outputBuffer,
         onUsageReceived: (promptTokens, completionTokens) {
+          usageChunkEmitted = (promptTokens != null || completionTokens != null);
           apiCompletionTokens = completionTokens;
         },
       );
     } catch (e) {
       if (e is DioException && e.type == DioExceptionType.cancel) {
         // Request was cancelled, log partial output
+        wasCancelled = true;
       } else {
         rethrow;
       }
     } finally {
+      if (cancelToken?.isCancelled ?? false) {
+        wasCancelled = true;
+      }
+
       // Always log, regardless of how the stream ended (completion, exception, or cancellation)
       // Use API-provided tokens if available, otherwise calculate from output
       TokenCount outTokens;
@@ -310,11 +319,13 @@ abstract class BaseStreamingAiService extends AiService {
 
       if (apiCompletionTokens != null) {
         outTokens = createActualTokenCount(apiCompletionTokens!);
-        tokenSource = 'grok';
+        tokenSource = 'api';
         cachedTokens = apiCompletionTokens;
       } else {
         outTokens = countTokens(outputBuffer.toString());
       }
+
+      finalCompletionTokens = outTokens.tokens;
 
       await TokenHistoryService.addCall(
         inTokens,
@@ -322,6 +333,13 @@ abstract class BaseStreamingAiService extends AiService {
         type,
         tokenSource: tokenSource,
         cachedTokens: cachedTokens,
+      );
+    }
+
+    if (!wasCancelled && !usageChunkEmitted) {
+      yield StreamingChunk.usage(
+        promptTokens: inTokens.tokens,
+        completionTokens: finalCompletionTokens,
       );
     }
   }
@@ -377,8 +395,12 @@ abstract class BaseStreamingAiService extends AiService {
             // Check for usage information first (sent at end of stream)
             final usage = json['usage'];
             if (usage != null && usage is Map<String, dynamic>) {
-              final promptTokens = usage['prompt_tokens'] as int?;
-              final completionTokens = usage['completion_tokens'] as int?;
+              final promptTokens =
+                  (usage['prompt_tokens'] as int?) ??
+                  (usage['input_tokens'] as int?);
+              final completionTokens =
+                  (usage['completion_tokens'] as int?) ??
+                  (usage['output_tokens'] as int?);
               if (promptTokens != null || completionTokens != null) {
                 onUsageReceived?.call(promptTokens, completionTokens);
                 yield StreamingChunk.usage(

@@ -28,7 +28,7 @@ class ApiConfig {
   static const String mistralDefaultModel = '';
 
   // Cohere
-  static const String cohereBaseUrl = 'https://api.cohere.ai/v1';
+  static const String cohereBaseUrl = 'https://api.cohere.com/compatibility/v1';
   static const String cohereDefaultModel = '';
 
   // OpenRouter
@@ -48,13 +48,15 @@ class ApiConfig {
   static const String replicateDefaultModel = '';
 
   // Hugging Face
-  static const String huggingfaceBaseUrl = 'https://api-inference.huggingface.co/models';
+  static const String huggingfaceBaseUrl = 'https://router.huggingface.co/v1';
   static const String huggingfaceDefaultModel = '';
 
   // Azure OpenAI
   static const String azureOpenaiDefaultModel = '';
 
   // AWS Bedrock
+  static const String bedrockBaseUrl =
+      'https://bedrock-runtime.us-east-1.amazonaws.com';
   static const String bedrockDefaultModel = '';
 
   // DeepSeek

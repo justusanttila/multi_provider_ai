@@ -7,7 +7,7 @@ class TokenCall {
   final TokenCount inTokens;
   final TokenCount outTokens;
   final String type; // e.g., 'send', 'retry', 'next_chapter'
-  final String tokenSource; // 'grok', 'tiktoken', 'approximation'
+  final String tokenSource; // 'api', 'tiktoken', 'approximation'
   final int? cachedTokens; // Cached tokens if provided by API
 
   TokenCall({
