@@ -1,6 +1,12 @@
 # multi_provider_ai
 
-A Flutter package providing a unified interface to 16+ AI inference providers, with streaming support, thinking-token parsing, and token usage tracking.
+A Flutter package that exposes a single API over many LLM providers, with:
+
+- one-shot and streaming generation
+- unified streaming chunks (`text`, `thinking`, `usage`)
+- thinking-token parsing across multiple model families
+- token usage tracking utilities
+- strict model discovery from provider APIs (no hardcoded fallback model lists)
 
 ## Supported providers
 
@@ -12,20 +18,35 @@ A Flutter package providing a unified interface to 16+ AI inference providers, w
 | `ApiBackend.grok` | xAI Grok |
 | `ApiBackend.venice` | Venice AI |
 | `ApiBackend.mistral` | Mistral |
-| `ApiBackend.cohere` | Cohere |
+| `ApiBackend.cohere` | Cohere (compatibility API) |
 | `ApiBackend.openrouter` | OpenRouter |
 | `ApiBackend.together` | Together AI |
 | `ApiBackend.groq` | Groq |
 | `ApiBackend.replicate` | Replicate |
-| `ApiBackend.huggingface` | HuggingFace |
+| `ApiBackend.huggingface` | Hugging Face Inference Providers Router |
 | `ApiBackend.azureOpenai` | Azure OpenAI |
-| `ApiBackend.bedrock` | AWS Bedrock |
+| `ApiBackend.bedrock` | AWS Bedrock (Bearer API key or proxy) |
 | `ApiBackend.deepseek` | DeepSeek |
 | `ApiBackend.openaicompatible` | Any OpenAI-compatible endpoint |
 
-## Usage
+## Install
 
-### Create a service
+From pub.dev:
+
+```yaml
+dependencies:
+  multi_provider_ai: ^0.1.0
+```
+
+From local path (monorepo/dev):
+
+```yaml
+dependencies:
+  multi_provider_ai:
+    path: ../packages/multi_provider_ai
+```
+
+## Quick start
 
 ```dart
 import 'package:multi_provider_ai/multi_provider_ai.dart';
@@ -34,68 +55,25 @@ final service = AiServiceFactory.createService(
   backend: ApiBackend.anthropic,
   apiKey: 'sk-ant-...',
 );
-```
 
-For a custom or self-hosted OpenAI-compatible endpoint:
-
-```dart
-final service = AiServiceFactory.createService(
-  backend: ApiBackend.openaicompatible,
-  apiKey: 'your-key',
-  baseUrl: 'https://your-host/v1',
-);
-```
-
-For Azure OpenAI, pass your Azure endpoint as `baseUrl` and use deployment
-name as `model` when generating text:
-
-```dart
-final service = AiServiceFactory.createService(
-  backend: ApiBackend.azureOpenai,
-  apiKey: 'azure-api-key',
-  baseUrl: 'https://YOUR_RESOURCE_NAME.openai.azure.com',
-);
-```
-
-For OpenRouter, provide optional app metadata so requests are clearly
-identified:
-
-```dart
-final service = AiServiceFactory.createService(
-  backend: ApiBackend.openrouter,
-  apiKey: 'sk-or-...',
-  openRouterAppName: 'My App',
-  openRouterSiteUrl: 'https://myapp.example',
-);
-```
-
-### Build the AI context
-
-Use `ContextBuilder.buildAIContext` to prepare standard chat context before calling the service.
-
-```dart
 final context = ContextBuilder.buildAIContext(
   systemPrompt: 'You are a helpful assistant.',
   messages: conversationHistory,
   prefix: '',
 );
-```
 
-### One-shot completion
-
-```dart
 final reply = await service.generateText(
   context,
-  model: 'claude-opus-4-5',
+  model: 'claude-opus-4-6',
 );
 ```
 
-### Streaming with thinking tokens
+## Streaming
 
 ```dart
 await for (final chunk in service.generateTextStream(
   context,
-  model: 'claude-opus-4-5',
+  model: 'claude-opus-4-6',
   temperature: 0.7,
   maxTokens: 8192,
 )) {
@@ -111,70 +89,33 @@ await for (final chunk in service.generateTextStream(
 }
 ```
 
-### Cancel a request
+## Backend-specific notes
 
-```dart
-import 'package:dio/dio.dart';
+- Azure OpenAI: pass your Azure endpoint as `baseUrl` and use deployment name as `model`.
+- OpenRouter: pass `openRouterAppName` and `openRouterSiteUrl` for attribution headers.
+- OpenAI-compatible: set custom `baseUrl` for self-hosted gateways.
+- Replicate: streaming consumes Replicate SSE stream URLs when available.
+- AWS Bedrock: supports direct Bearer API-key calls for Bedrock and Bedrock Runtime APIs.
+- AWS Bedrock: IAM credential-based direct access still requires SigV4 signing (not implemented in this package).
+- AWS Bedrock: API-key mode does not cover Agents APIs or InvokeModelWithBidirectionalStream.
 
-final cancelToken = CancelToken();
+## Model fetching behavior
 
-final reply = await service.generateText(
-  context,
-  model: 'gpt-4o',
-  cancelToken: cancelToken,
-);
+`fetchModels()` relies on provider APIs and returns an error when models cannot be fetched. The package does not ship fallback model lists for providers that support model discovery endpoints.
 
-// Cancel from elsewhere
-cancelToken.cancel('User cancelled');
-```
+## Thinking-token parsing
 
-### List available models
-
-```dart
-final models = await service.fetchModels();
-```
-
-## Thinking-token parsing (`ThinkingTokenParser`)
-
-Several models wrap their internal chain-of-thought in special tokens.  The parser strips these out and routes them to `ChunkType.thinking` chunks automatically.
+The package can parse and separate model thinking blocks into `ChunkType.thinking` chunks:
 
 | Format | Detection |
 |---|---|
-| `<think>…</think>` (Mistral, QwQ, DeepSeek R1) | `ThinkingTokenFormat.xmlThinkTags` |
-| `<thinking>…</thinking>` (generic XML) | `ThinkingTokenFormat.xmlThinkingTags` |
-| Anthropic extended thinking (structured events) | built into SSE parser |
-| Gemma 4 `<\|channel>thought…<channel\|>` | `ThinkingTokenFormat.gemma4ChannelTags` |
+| `<think>...</think>` | `ThinkingTokenFormat.xmlThinkTags` |
+| `<thinking>...</thinking>` | `ThinkingTokenFormat.xmlThinkingTags` |
+| Anthropic structured thinking events | Built into SSE parser |
+| Gemma channel tags | `ThinkingTokenFormat.gemma4ChannelTags` |
 
-The `openaicompatible` backend detects all formats automatically via `ThinkingTokenParser.detectFormat`.
+The `openaicompatible` backend auto-detects supported formats at runtime.
 
-## Key types
+## License
 
-| Type | Description |
-|---|---|
-| `AIContextResult` | Sealed result of `buildAIContext` |
-| `MessagesContext` | Standard chat context: `List<ChatMessage>` |
-| `ChatMessage` | Message with `role`, `content`, and optional `thinkingContent` |
-| `MessageRole` | Constants: `user`, `assistant`, `system` |
-| `MessageFormat` | Enum with standard chat format |
-| `StreamingChunk` | A single streaming event: text, thinking, or usage |
-| `ChunkType` | `text`, `thinking`, `usage` |
-| `UsageInfo` | `promptTokens`, `completionTokens` |
-| `AiService` | Abstract interface implemented by all backends |
-| `AiServiceFactory` | Creates a concrete `AiService` for a given `ApiBackend` |
-
-## Utilities
-
-- **`ContextBuilder`** — builds `AIContextResult` from a message list
-- **`TokenService`** — estimates token count for a message list or string
-- **`TokenHistoryService`** — tracks per-session token usage with persistence via `shared_preferences`
-- **`AppLogger`** — structured logger (wraps `logger`); used internally and re-exported for consumers
-- **`ThinkingTokenParser`** — parses thinking-token blocks from raw model output
-
-## Adding to your project
-
-```yaml
-# pubspec.yaml
-dependencies:
-  multi_provider_ai:
-    path: ../packages/multi_provider_ai
-```
+MIT. See `LICENSE`.

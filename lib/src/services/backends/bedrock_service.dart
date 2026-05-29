@@ -16,13 +16,32 @@ class BedrockService extends BaseStreamingAiService {
             baseUrl: baseUrl ?? BackendConfig.forBackend(ApiBackend.bedrock).baseUrl,
             headers: {
               'Content-Type': 'application/json',
-              // If your deployment requires SigV4, use a signed proxy endpoint.
-              // Direct runtime calls with IAM credentials are not handled here.
+              // Bedrock bearer API keys are supported for Bedrock and
+              // Bedrock Runtime APIs.
+              // For IAM credential-based access, request signing (SigV4)
+              // is still required and is not implemented in this client.
               'Authorization': 'Bearer $apiKey',
             },
           ),
         ),
       );
+
+  String _controlPlaneBaseUrl() {
+    final baseUrl = dio.options.baseUrl;
+    final uri = Uri.tryParse(baseUrl);
+    if (uri == null || uri.host.isEmpty) {
+      return baseUrl;
+    }
+
+    // Runtime calls use bedrock-runtime.* while model listing is a control-plane
+    // API served from bedrock.*.
+    if (!uri.host.contains('bedrock-runtime')) {
+      return baseUrl;
+    }
+
+    final controlHost = uri.host.replaceFirst('bedrock-runtime', 'bedrock');
+    return uri.replace(host: controlHost).toString();
+  }
 
   @override
   Map<String, dynamic> buildRequestPayload({
@@ -235,8 +254,17 @@ class BedrockService extends BaseStreamingAiService {
   @override
   Future<List<String>> fetchModels() async {
     try {
+      final controlDio = Dio(
+        BaseOptions(
+          baseUrl: _controlPlaneBaseUrl(),
+          headers: Map<String, dynamic>.from(dio.options.headers),
+          connectTimeout: dio.options.connectTimeout,
+          receiveTimeout: dio.options.receiveTimeout,
+        ),
+      );
+
       final response = await retryWithBackoff(
-        () => dio.get('/foundation-models'),
+        () => controlDio.get('/foundation-models'),
       );
       final summaries = response.data['modelSummaries'];
       if (summaries is List) {

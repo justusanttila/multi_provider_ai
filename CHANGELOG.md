@@ -1,0 +1,16 @@
+# Changelog
+
+All notable changes to this package will be documented in this file.
+
+## 0.1.0
+
+- Initial public release.
+- Unified AI service interface across 16+ providers.
+- Streaming support with normalized chunk types (`text`, `thinking`, `usage`).
+- Thinking-token parsing with auto-detection for OpenAI-compatible backends.
+- Strict provider model discovery (`fetchModels`) without bundled fallback model lists.
+- Updated provider integrations:
+  - Hugging Face router base URL and OpenAI-compatible payload handling.
+  - Replicate auth/header alignment and SSE stream-url support.
+  - Bedrock bearer API-key mode clarification and control-plane model listing endpoint handling.
+  - Usage normalization for `prompt/completion` and `input/output` token fields.
