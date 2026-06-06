@@ -9,7 +9,6 @@ import '../../constants/message_roles.dart';
 import '../shared/backend_config.dart';
 import '../streaming_chunk.dart';
 import '../../utils/token_history_service.dart';
-import '../../utils/token_service.dart';
 import '../../utils/logger.dart';
 
 class GoogleService extends BaseStreamingAiService {
@@ -20,10 +19,9 @@ class GoogleService extends BaseStreamingAiService {
       super(
         Dio(
           BaseOptions(
-            baseUrl: baseUrl ?? BackendConfig.forBackend(ApiBackend.google).baseUrl,
-            headers: {
-              'Content-Type': 'application/json',
-            },
+            baseUrl:
+                baseUrl ?? BackendConfig.forBackend(ApiBackend.google).baseUrl,
+            headers: {'Content-Type': 'application/json'},
           ),
         ),
       );
@@ -138,7 +136,8 @@ class GoogleService extends BaseStreamingAiService {
   }
 
   @override
-  String getChatEndpoint(String model) => _endpointForModel(model, stream: false);
+  String getChatEndpoint(String model) =>
+      _endpointForModel(model, stream: false);
 
   @override
   Future<String> generateText(
@@ -191,7 +190,6 @@ class GoogleService extends BaseStreamingAiService {
     };
     final inTokens = countContextTokens(context);
     final outputBuffer = StringBuffer();
-    int? apiCompletionTokens;
     var usageChunkEmitted = false;
     var wasCancelled = false;
     var finalCompletionTokens = 0;
@@ -201,10 +199,7 @@ class GoogleService extends BaseStreamingAiService {
       final response = await retryWithBackoff(
         () => dio.post(
           endpoint,
-          queryParameters: {
-            'key': apiKey,
-            'alt': 'sse',
-          },
+          queryParameters: {'key': apiKey, 'alt': 'sse'},
           data: buildRequestPayload(
             messages: messages,
             model: model,
@@ -242,9 +237,6 @@ class GoogleService extends BaseStreamingAiService {
           if (usage is Map<String, dynamic>) {
             final promptTokens = usage['promptTokenCount'] as int?;
             final completionTokens = usage['candidatesTokenCount'] as int?;
-            if (completionTokens != null) {
-              apiCompletionTokens = completionTokens;
-            }
             if (promptTokens != null || completionTokens != null) {
               usageChunkEmitted = true;
               yield StreamingChunk.usage(
@@ -276,27 +268,11 @@ class GoogleService extends BaseStreamingAiService {
         wasCancelled = true;
       }
 
-      TokenCount outTokens;
-      String tokenSource = 'tiktoken';
-      int? cachedTokens;
-
-      if (apiCompletionTokens != null) {
-        outTokens = createActualTokenCount(apiCompletionTokens);
-        tokenSource = 'api';
-        cachedTokens = apiCompletionTokens;
-      } else {
-        outTokens = countTokens(outputBuffer.toString());
-      }
+      final outTokens = countTokens(outputBuffer.toString());
 
       finalCompletionTokens = outTokens.tokens;
 
-      await TokenHistoryService.addCall(
-        inTokens,
-        outTokens,
-        type,
-        tokenSource: tokenSource,
-        cachedTokens: cachedTokens,
-      );
+      await TokenHistoryService.addCall(inTokens, outTokens, type);
     }
 
     if (!wasCancelled && !usageChunkEmitted) {
@@ -315,23 +291,24 @@ class GoogleService extends BaseStreamingAiService {
 
     try {
       final response = await retryWithBackoff(
-        () => dio.get(
-          '/models',
-          queryParameters: {'key': apiKey},
-        ),
+        () => dio.get('/models', queryParameters: {'key': apiKey}),
       );
 
       final modelsNode = response.data['models'];
       if (modelsNode is List) {
-        final models = modelsNode
-            .whereType<Map>()
-            .map((item) => Map<String, dynamic>.from(item))
-            .map((item) => (item['name'] ?? '').toString())
-            .map((name) => name.startsWith('models/') ? name.substring(7) : name)
-            .where((name) => name.startsWith('gemini-'))
-            .toSet()
-            .toList()
-          ..sort();
+        final models =
+            modelsNode
+                .whereType<Map>()
+                .map((item) => Map<String, dynamic>.from(item))
+                .map((item) => (item['name'] ?? '').toString())
+                .map(
+                  (name) =>
+                      name.startsWith('models/') ? name.substring(7) : name,
+                )
+                .where((name) => name.startsWith('gemini-'))
+                .toSet()
+                .toList()
+              ..sort();
 
         if (models.isNotEmpty) {
           return models;

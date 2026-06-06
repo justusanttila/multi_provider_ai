@@ -7,16 +7,12 @@ class TokenCall {
   final TokenCount inTokens;
   final TokenCount outTokens;
   final String type; // e.g., 'send', 'retry', 'next_chapter'
-  final String tokenSource; // 'api', 'tiktoken', 'approximation'
-  final int? cachedTokens; // Cached tokens if provided by API
 
   TokenCall({
     required this.timestamp,
     required this.inTokens,
     required this.outTokens,
     required this.type,
-    this.tokenSource = 'tiktoken',
-    this.cachedTokens,
   });
 
   Map<String, dynamic> toJson() => {
@@ -26,8 +22,6 @@ class TokenCall {
     'outTokens': outTokens.tokens,
     'outTokensApproximated': outTokens.isApproximation,
     'type': type,
-    'tokenSource': tokenSource,
-    'cachedTokens': cachedTokens,
   };
 
   factory TokenCall.fromJson(Map<String, dynamic> json) => TokenCall(
@@ -41,8 +35,6 @@ class TokenCall {
       json['outTokensApproximated'] ?? false,
     ),
     type: json['type'] ?? 'unknown', // Fallback for old entries
-    tokenSource: json['tokenSource'] ?? 'tiktoken', // Fallback for old entries
-    cachedTokens: json['cachedTokens'],
   );
 }
 
@@ -53,10 +45,8 @@ class TokenHistoryService {
   static Future<void> addCall(
     TokenCount inTokens,
     TokenCount outTokens,
-    String type, {
-    String tokenSource = 'tiktoken',
-    int? cachedTokens,
-  }) async {
+    String type,
+  ) async {
     final prefs = await SharedPreferences.getInstance();
     final historyJson = prefs.getString(_key) ?? '[]';
     final history = (jsonDecode(historyJson) as List)
@@ -69,8 +59,6 @@ class TokenHistoryService {
         inTokens: inTokens,
         outTokens: outTokens,
         type: type,
-        tokenSource: tokenSource,
-        cachedTokens: cachedTokens,
       ),
     );
 

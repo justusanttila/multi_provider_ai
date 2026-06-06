@@ -31,8 +31,9 @@ abstract class BaseStreamingAiService extends AiService {
   ];
 
   BaseStreamingAiService(this.dio, {ThinkingTokenConfig? thinkingConfig})
-    : _thinkingParser =
-          ThinkingTokenParser(thinkingConfig ?? ThinkingTokenConfig.none) {
+    : _thinkingParser = ThinkingTokenParser(
+        thinkingConfig ?? ThinkingTokenConfig.none,
+      ) {
     dio.options.validateStatus = (status) =>
         status != null && status >= 200 && status < 300;
   }
@@ -55,7 +56,9 @@ abstract class BaseStreamingAiService extends AiService {
     _streamStopTokenCarry = '';
   }
 
-  Stream<StreamingChunk> _flushAutoDetectProbe(StringBuffer outputBuffer) async* {
+  Stream<StreamingChunk> _flushAutoDetectProbe(
+    StringBuffer outputBuffer,
+  ) async* {
     if (_autoDetectProbeBuffer.isEmpty) {
       return;
     }
@@ -149,13 +152,17 @@ abstract class BaseStreamingAiService extends AiService {
 
   /// Flush buffered content that was held for runtime thinking-format
   /// auto-detection.
-  Stream<StreamingChunk> flushPendingThinkingProbe(StringBuffer outputBuffer) async* {
+  Stream<StreamingChunk> flushPendingThinkingProbe(
+    StringBuffer outputBuffer,
+  ) async* {
     yield* _flushAutoDetectProbe(outputBuffer);
   }
 
   /// Flush any bytes still held inside the thinking-token parser's split-tag
   /// guard buffer.  Must be called after the SSE stream ends.
-  Stream<StreamingChunk> flushPendingParserBuffer(StringBuffer outputBuffer) async* {
+  Stream<StreamingChunk> flushPendingParserBuffer(
+    StringBuffer outputBuffer,
+  ) async* {
     yield* _thinkingParser.flushRemaining(outputBuffer);
   }
 
@@ -240,8 +247,7 @@ abstract class BaseStreamingAiService extends AiService {
     );
 
     final choices = response.data['choices'] as List;
-    final output =
-        choices.first['message']['content'] as String? ?? '';
+    final output = choices.first['message']['content'] as String? ?? '';
     final sanitizedOutput = _stripSpecialEndTokens(output);
     final outTokens = countTokens(sanitizedOutput);
 
@@ -263,7 +269,6 @@ abstract class BaseStreamingAiService extends AiService {
     resetStreamingState();
     final inTokens = countContextTokens(context);
     StringBuffer outputBuffer = StringBuffer();
-    int? apiCompletionTokens;
     var usageChunkEmitted = false;
     var wasCancelled = false;
     var finalCompletionTokens = 0;
@@ -293,10 +298,12 @@ abstract class BaseStreamingAiService extends AiService {
         ),
       );
 
-      yield* parseSSEStream(response, outputBuffer,
+      yield* parseSSEStream(
+        response,
+        outputBuffer,
         onUsageReceived: (promptTokens, completionTokens) {
-          usageChunkEmitted = (promptTokens != null || completionTokens != null);
-          apiCompletionTokens = completionTokens;
+          usageChunkEmitted =
+              (promptTokens != null || completionTokens != null);
         },
       );
     } catch (e) {
@@ -312,28 +319,12 @@ abstract class BaseStreamingAiService extends AiService {
       }
 
       // Always log, regardless of how the stream ended (completion, exception, or cancellation)
-      // Use API-provided tokens if available, otherwise calculate from output
-      TokenCount outTokens;
-      String tokenSource = 'tiktoken';
-      int? cachedTokens;
-
-      if (apiCompletionTokens != null) {
-        outTokens = createActualTokenCount(apiCompletionTokens!);
-        tokenSource = 'api';
-        cachedTokens = apiCompletionTokens;
-      } else {
-        outTokens = countTokens(outputBuffer.toString());
-      }
+      // Token history should always reflect tiktoken-based counts.
+      final outTokens = countTokens(outputBuffer.toString());
 
       finalCompletionTokens = outTokens.tokens;
 
-      await TokenHistoryService.addCall(
-        inTokens,
-        outTokens,
-        type,
-        tokenSource: tokenSource,
-        cachedTokens: cachedTokens,
-      );
+      await TokenHistoryService.addCall(inTokens, outTokens, type);
     }
 
     if (!wasCancelled && !usageChunkEmitted) {
@@ -373,7 +364,9 @@ abstract class BaseStreamingAiService extends AiService {
                 yield sanitized;
               }
             }
-            await for (final pending in _thinkingParser.flushRemaining(outputBuffer)) {
+            await for (final pending in _thinkingParser.flushRemaining(
+              outputBuffer,
+            )) {
               final sanitized = _sanitizeChunk(pending, flush: false);
               if (sanitized != null) {
                 yield sanitized;
@@ -441,8 +434,10 @@ abstract class BaseStreamingAiService extends AiService {
 
             if (content.isNotEmpty) {
               // Try to parse thinking tokens from OpenAI-style content
-              await for (final parsedChunk
-                  in parseThinkingTokens(content, outputBuffer)) {
+              await for (final parsedChunk in parseThinkingTokens(
+                content,
+                outputBuffer,
+              )) {
                 final sanitized = _sanitizeChunk(parsedChunk, flush: false);
                 if (sanitized != null) {
                   yield sanitized;
@@ -483,7 +478,9 @@ abstract class BaseStreamingAiService extends AiService {
           yield sanitized;
         }
       }
-      await for (final pending in _thinkingParser.flushRemaining(outputBuffer)) {
+      await for (final pending in _thinkingParser.flushRemaining(
+        outputBuffer,
+      )) {
         final sanitized = _sanitizeChunk(pending, flush: false);
         if (sanitized != null) {
           yield sanitized;
@@ -538,7 +535,10 @@ abstract class BaseStreamingAiService extends AiService {
   }
 
   /// Parse thinking tokens from content using the configured parser
-  Stream<StreamingChunk> parseThinkingTokens(String content, StringBuffer outputBuffer) async* {
+  Stream<StreamingChunk> parseThinkingTokens(
+    String content,
+    StringBuffer outputBuffer,
+  ) async* {
     if (_thinkingParser.config.format != ThinkingTokenFormat.none &&
         _autoDetectProbeBuffer.isNotEmpty) {
       yield* _flushAutoDetectProbe(outputBuffer);
