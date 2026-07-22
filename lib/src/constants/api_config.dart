@@ -34,6 +34,10 @@ class ApiConfig {
   // OpenRouter
   static const String openrouterBaseUrl = 'https://openrouter.ai/api/v1';
   static const String openrouterDefaultModel = '';
+  // Temporary package-level attribution defaults; app integrations should
+  // override these with app-specific values.
+  static const String openrouterDefaultAppName = 'multi_provider_ai';
+  static const String openrouterDefaultSiteUrl = 'https://example.com';
 
   // Together AI
   static const String togetherBaseUrl = 'https://api.together.xyz/v1';

@@ -18,10 +18,14 @@ class OpenRouterService extends BaseStreamingAiService {
             baseUrl: baseUrl ?? BackendConfig.forBackend(ApiBackend.openrouter).baseUrl,
             headers: {
               'Content-Type': 'application/json',
-              if (siteUrl != null && siteUrl.trim().isNotEmpty)
-                'HTTP-Referer': siteUrl.trim(),
-              if (appName != null && appName.trim().isNotEmpty)
-                'X-Title': appName.trim(),
+              'HTTP-Referer':
+                  (siteUrl != null && siteUrl.trim().isNotEmpty)
+                      ? siteUrl.trim()
+                      : ApiConfig.openrouterDefaultSiteUrl,
+              'X-Title':
+                  (appName != null && appName.trim().isNotEmpty)
+                      ? appName.trim()
+                      : ApiConfig.openrouterDefaultAppName,
               ...BackendConfig.forBackend(ApiBackend.openrouter).authStrategy.getHeaders(apiKey),
             },
           ),
