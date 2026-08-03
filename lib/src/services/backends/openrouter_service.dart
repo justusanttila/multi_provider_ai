@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import '../base_ai_service.dart';
 import '../../models/chat_message.dart';
 import '../../constants/api_config.dart';
+import '../../utils/error_messages.dart';
 import '../shared/backend_config.dart';
 import '../shared/request_builder.dart';
 
@@ -31,6 +32,40 @@ class OpenRouterService extends BaseStreamingAiService {
           ),
         ),
       );
+
+  /// OpenRouter's `/models` endpoint returns a very large payload (hundreds of
+  /// models with extensive metadata), which makes fetching noticeably slower
+  /// than providers like Grok. Use a dedicated short-timeout request so the
+  /// fetch fails fast on connection problems instead of hanging, while still
+  /// allowing enough time to download the large model list.
+  @override
+  Future<List<String>> fetchModels() async {
+    final quickDio = Dio(
+      BaseOptions(
+        baseUrl: dio.options.baseUrl,
+        headers: dio.options.headers,
+        connectTimeout: const Duration(seconds: 3),
+        receiveTimeout: const Duration(seconds: 15),
+      ),
+    );
+
+    try {
+      final response = await quickDio.get(modelsEndpoint);
+      if (response.statusCode == 200) {
+        final data = response.data['data'] as List;
+        final models = data.map((m) => m['id'] as String).toList();
+        return models;
+      }
+      throw Exception(ErrorMessages.modelsFetchFailed);
+    } catch (e) {
+      if (e is DioException && e.type == DioExceptionType.connectionError) {
+        throw Exception(
+          'Cannot reach OpenRouter. Please check your internet connection.',
+        );
+      }
+      rethrow;
+    }
+  }
 
   @override
   Map<String, dynamic> buildRequestPayload({
