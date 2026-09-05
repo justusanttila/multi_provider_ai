@@ -6,14 +6,20 @@ import '../shared/backend_config.dart';
 import '../shared/request_builder.dart';
 
 class HuggingFaceService extends BaseStreamingAiService {
+  @override
+  bool get supportsTools => true;
   HuggingFaceService({String? baseUrl, required String apiKey})
     : super(
         Dio(
           BaseOptions(
-            baseUrl: baseUrl ?? BackendConfig.forBackend(ApiBackend.huggingface).baseUrl,
+            baseUrl:
+                baseUrl ??
+                BackendConfig.forBackend(ApiBackend.huggingface).baseUrl,
             headers: {
               'Content-Type': 'application/json',
-              ...BackendConfig.forBackend(ApiBackend.huggingface).authStrategy.getHeaders(apiKey),
+              ...BackendConfig.forBackend(
+                ApiBackend.huggingface,
+              ).authStrategy.getHeaders(apiKey),
             },
           ),
         ),
@@ -52,11 +58,13 @@ class HuggingFaceService extends BaseStreamingAiService {
         final models = rawModels
             .whereType<Map>()
             .map((item) => Map<String, dynamic>.from(item))
-            .map((item) =>
-                item['id']?.toString() ??
-                item['model']?.toString() ??
-                item['name']?.toString() ??
-                '')
+            .map(
+              (item) =>
+                  item['id']?.toString() ??
+                  item['model']?.toString() ??
+                  item['name']?.toString() ??
+                  '',
+            )
             .where((id) => id.isNotEmpty)
             .toSet()
             .toList();

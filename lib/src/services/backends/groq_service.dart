@@ -6,14 +6,19 @@ import '../shared/backend_config.dart';
 import '../shared/request_builder.dart';
 
 class GroqService extends BaseStreamingAiService {
+  @override
+  bool get supportsTools => true;
   GroqService({String? baseUrl, required String apiKey})
     : super(
         Dio(
           BaseOptions(
-            baseUrl: baseUrl ?? BackendConfig.forBackend(ApiBackend.groq).baseUrl,
+            baseUrl:
+                baseUrl ?? BackendConfig.forBackend(ApiBackend.groq).baseUrl,
             headers: {
               'Content-Type': 'application/json',
-              ...BackendConfig.forBackend(ApiBackend.groq).authStrategy.getHeaders(apiKey),
+              ...BackendConfig.forBackend(
+                ApiBackend.groq,
+              ).authStrategy.getHeaders(apiKey),
             },
           ),
         ),

@@ -13,6 +13,7 @@ export 'src/constants/message_format.dart';
 // Models
 export 'src/models/ai_context_result.dart';
 export 'src/models/chat_message.dart';
+export 'src/models/tool_calling.dart';
 
 // Utilities
 export 'src/utils/token_service.dart';

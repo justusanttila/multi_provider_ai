@@ -10,10 +10,13 @@ class OpenAIService extends BaseStreamingAiService {
     : super(
         Dio(
           BaseOptions(
-            baseUrl: baseUrl ?? BackendConfig.forBackend(ApiBackend.openai).baseUrl,
+            baseUrl:
+                baseUrl ?? BackendConfig.forBackend(ApiBackend.openai).baseUrl,
             headers: {
               'Content-Type': 'application/json',
-              ...BackendConfig.forBackend(ApiBackend.openai).authStrategy.getHeaders(apiKey),
+              ...BackendConfig.forBackend(
+                ApiBackend.openai,
+              ).authStrategy.getHeaders(apiKey),
             },
           ),
         ),
@@ -35,4 +38,7 @@ class OpenAIService extends BaseStreamingAiService {
       stream: stream,
     );
   }
+
+  @override
+  bool get supportsTools => true;
 }

@@ -14,6 +14,9 @@ class MessageRole {
   /// Role for system prompts / instructions to the AI.
   static const String system = 'system';
 
+  /// Role for a result returned by a model-requested tool.
+  static const String tool = 'tool';
+
   /// Role for chapter boundary/header markers in the timeline.
   static const String border = 'border';
 

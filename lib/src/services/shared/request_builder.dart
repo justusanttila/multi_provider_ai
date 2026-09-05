@@ -1,4 +1,5 @@
 import '../../models/chat_message.dart';
+import '../../models/tool_calling.dart';
 
 /// Utility for building common AI API request payloads
 class RequestBuilder {
@@ -13,9 +14,33 @@ class RequestBuilder {
   }) {
     final Map<String, dynamic> payload = {
       'model': model,
-      'messages': messages
-          .map((m) => {'role': m.role, 'content': m.content})
-          .toList(),
+      'messages': messages.map((m) {
+        if (m.toolCalls.isNotEmpty) {
+          return {
+            'role': m.role,
+            'content': m.content.isEmpty ? null : m.content,
+            'tool_calls': [
+              for (final call in m.toolCalls)
+                {
+                  'id': call.id,
+                  'type': 'function',
+                  'function': {
+                    'name': call.name,
+                    'arguments': call.arguments,
+                  },
+                },
+            ],
+          };
+        }
+        if (m.role == 'tool') {
+          return {
+            'role': 'tool',
+            'tool_call_id': m.toolCallId,
+            'content': m.content,
+          };
+        }
+        return {'role': m.role, 'content': m.content};
+      }).toList(),
       'temperature': temperature,
       'max_tokens': maxTokens,
       'stream': stream,
@@ -28,6 +53,20 @@ class RequestBuilder {
 
     return payload;
   }
+
+  /// OpenAI-compatible function definitions. OpenAI, Azure, OpenRouter and
+  /// compatible backends all use this representation.
+  static List<Map<String, dynamic>> buildTools(List<ToolDefinition> tools) => [
+    for (final tool in tools)
+      {
+        'type': 'function',
+        'function': {
+          'name': tool.name,
+          'description': tool.description,
+          'parameters': tool.inputSchema,
+        },
+      },
+  ];
 
   /// Build payload with streaming options (for Grok)
   static Map<String, dynamic> buildChatPayloadWithStreamOptions({

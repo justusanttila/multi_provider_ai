@@ -6,14 +6,19 @@ import '../shared/backend_config.dart';
 import '../shared/request_builder.dart';
 
 class CohereService extends BaseStreamingAiService {
+  @override
+  bool get supportsTools => true;
   CohereService({String? baseUrl, required String apiKey})
     : super(
         Dio(
           BaseOptions(
-            baseUrl: baseUrl ?? BackendConfig.forBackend(ApiBackend.cohere).baseUrl,
+            baseUrl:
+                baseUrl ?? BackendConfig.forBackend(ApiBackend.cohere).baseUrl,
             headers: {
               'Content-Type': 'application/json',
-              ...BackendConfig.forBackend(ApiBackend.cohere).authStrategy.getHeaders(apiKey),
+              ...BackendConfig.forBackend(
+                ApiBackend.cohere,
+              ).authStrategy.getHeaders(apiKey),
             },
           ),
         ),

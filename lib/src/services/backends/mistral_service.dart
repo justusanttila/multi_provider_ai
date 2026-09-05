@@ -6,14 +6,19 @@ import '../shared/backend_config.dart';
 import '../shared/request_builder.dart';
 
 class MistralService extends BaseStreamingAiService {
+  @override
+  bool get supportsTools => true;
   MistralService({String? baseUrl, required String apiKey})
     : super(
         Dio(
           BaseOptions(
-            baseUrl: baseUrl ?? BackendConfig.forBackend(ApiBackend.mistral).baseUrl,
+            baseUrl:
+                baseUrl ?? BackendConfig.forBackend(ApiBackend.mistral).baseUrl,
             headers: {
               'Content-Type': 'application/json',
-              ...BackendConfig.forBackend(ApiBackend.mistral).authStrategy.getHeaders(apiKey),
+              ...BackendConfig.forBackend(
+                ApiBackend.mistral,
+              ).authStrategy.getHeaders(apiKey),
             },
           ),
         ),

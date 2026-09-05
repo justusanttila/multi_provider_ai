@@ -3,6 +3,7 @@ import '../base_ai_service.dart';
 import '../../models/chat_message.dart';
 import '../../constants/api_config.dart';
 import '../../constants/message_roles.dart';
+import '../../models/tool_calling.dart';
 import '../shared/backend_config.dart';
 
 class AnthropicService extends BaseStreamingAiService {
@@ -10,10 +11,14 @@ class AnthropicService extends BaseStreamingAiService {
     : super(
         Dio(
           BaseOptions(
-            baseUrl: baseUrl ?? BackendConfig.forBackend(ApiBackend.anthropic).baseUrl,
+            baseUrl:
+                baseUrl ??
+                BackendConfig.forBackend(ApiBackend.anthropic).baseUrl,
             headers: {
               'Content-Type': 'application/json',
-              ...BackendConfig.forBackend(ApiBackend.anthropic).authStrategy.getHeaders(apiKey),
+              ...BackendConfig.forBackend(
+                ApiBackend.anthropic,
+              ).authStrategy.getHeaders(apiKey),
             },
           ),
         ),
@@ -56,6 +61,59 @@ class AnthropicService extends BaseStreamingAiService {
     }
 
     return payload;
+  }
+
+  @override
+  bool get supportsTools => true;
+
+  @override
+  Map<String, dynamic> buildToolRequestPayload({
+    required List<ChatMessage> messages,
+    required String model,
+    required List<ToolDefinition> tools,
+  }) {
+    final payload = buildRequestPayload(
+      messages: messages,
+      model: model,
+      temperature: 0.6,
+      maxTokens: 4096,
+      stream: false,
+    );
+    payload['tools'] = [
+      for (final tool in tools)
+        {
+          'name': tool.name,
+          'description': tool.description,
+          'input_schema': tool.inputSchema,
+        },
+    ];
+    return payload;
+  }
+
+  @override
+  ToolTurn parseToolTurn(dynamic data) {
+    final text = StringBuffer();
+    final calls = <ToolCall>[];
+    for (final block in (data['content'] as List? ?? const [])) {
+      if (block['type'] == 'text') {
+        text.write(block['text'] as String? ?? '');
+      } else if (block['type'] == 'tool_use') {
+        calls.add(
+          ToolCall(
+            id: block['id'] as String,
+            name: block['name'] as String,
+            arguments: Map<String, dynamic>.from(
+              block['input'] as Map? ?? const {},
+            ),
+          ),
+        );
+      }
+    }
+    return ToolTurn(
+      text: text.toString(),
+      toolCalls: calls,
+      stopReason: data['stop_reason'] as String?,
+    );
   }
 
   @override

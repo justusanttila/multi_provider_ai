@@ -15,7 +15,9 @@ class ReplicateService extends BaseStreamingAiService {
     : super(
         Dio(
           BaseOptions(
-            baseUrl: baseUrl ?? BackendConfig.forBackend(ApiBackend.replicate).baseUrl,
+            baseUrl:
+                baseUrl ??
+                BackendConfig.forBackend(ApiBackend.replicate).baseUrl,
             headers: {
               'Content-Type': 'application/json',
               'Authorization': 'Bearer $apiKey',
@@ -36,7 +38,9 @@ class ReplicateService extends BaseStreamingAiService {
     return {
       'version': model,
       'input': {
-        'messages': messages.map((m) => {'role': m.role, 'content': m.content}).toList(),
+        'messages': messages
+            .map((m) => {'role': m.role, 'content': m.content})
+            .toList(),
         'temperature': temperature,
         'max_tokens': maxTokens,
       },
@@ -153,7 +157,8 @@ class ReplicateService extends BaseStreamingAiService {
     );
 
     var predictionUrl = _extractUrl(prediction, 'get');
-    if ((predictionUrl == null || predictionUrl.isEmpty) && prediction['id'] != null) {
+    if ((predictionUrl == null || predictionUrl.isEmpty) &&
+        prediction['id'] != null) {
       predictionUrl = '/predictions/${prediction['id']}';
     }
 
@@ -222,7 +227,8 @@ class ReplicateService extends BaseStreamingAiService {
 
       final streamUrl = _extractUrl(prediction, 'stream');
       var predictionUrl = _extractUrl(prediction, 'get');
-      if ((predictionUrl == null || predictionUrl.isEmpty) && prediction['id'] != null) {
+      if ((predictionUrl == null || predictionUrl.isEmpty) &&
+          prediction['id'] != null) {
         predictionUrl = '/predictions/${prediction['id']}';
       }
 
@@ -286,7 +292,10 @@ class ReplicateService extends BaseStreamingAiService {
         }
 
         // If stream had no output chunks, poll once for final state/output.
-        if (!wasCancelled && outputBuffer.isEmpty && predictionUrl != null && predictionUrl.isNotEmpty) {
+        if (!wasCancelled &&
+            outputBuffer.isEmpty &&
+            predictionUrl != null &&
+            predictionUrl.isNotEmpty) {
           final completed = await _pollPrediction(
             predictionUrl,
             cancelToken: cancelToken,

@@ -6,12 +6,14 @@ import 'package:retry/retry.dart';
 import '../utils/token_history_service.dart';
 import '../models/ai_context_result.dart';
 import '../models/chat_message.dart';
+import '../models/tool_calling.dart';
 import '../utils/error_messages.dart';
 import '../utils/token_service.dart';
 import '../utils/logger.dart';
 import './ai_service.dart';
 import './streaming_chunk.dart';
 import './thinking_token_parser.dart';
+import './shared/request_builder.dart';
 
 /// Base class for AI services that support streaming responses
 abstract class BaseStreamingAiService extends AiService {
@@ -220,6 +222,74 @@ abstract class BaseStreamingAiService extends AiService {
 
   /// Get the models endpoint
   String get modelsEndpoint => '/models';
+
+  @override
+  bool get supportsTools => false;
+
+  /// Builds a tool-enabled request. OpenAI-compatible backends share this
+  /// shape; providers with a distinct protocol override it.
+  Map<String, dynamic> buildToolRequestPayload({
+    required List<ChatMessage> messages,
+    required String model,
+    required List<ToolDefinition> tools,
+  }) {
+    final payload = buildRequestPayload(
+      messages: messages,
+      model: model,
+      temperature: 0.6,
+      maxTokens: 4096,
+      stream: false,
+    );
+    payload['tools'] = RequestBuilder.buildTools(tools);
+    payload['tool_choice'] = 'auto';
+    return payload;
+  }
+
+  /// Converts an OpenAI-compatible response into the canonical tool turn.
+  ToolTurn parseToolTurn(dynamic data) {
+    final choice = (data['choices'] as List).first as Map;
+    final message = choice['message'] as Map;
+    final calls = <ToolCall>[];
+    for (final raw in (message['tool_calls'] as List? ?? const [])) {
+      final function = raw['function'] as Map;
+      final rawArguments = function['arguments'];
+      final arguments = rawArguments is String
+          ? jsonDecode(rawArguments) as Map<String, dynamic>
+          : Map<String, dynamic>.from(rawArguments as Map? ?? const {});
+      calls.add(ToolCall(
+        id: raw['id'] as String,
+        name: function['name'] as String,
+        arguments: arguments,
+      ));
+    }
+    return ToolTurn(
+      text: message['content'] as String? ?? '',
+      toolCalls: calls,
+      stopReason: choice['finish_reason'] as String?,
+    );
+  }
+
+  @override
+  Future<ToolTurn> generateToolTurn(
+    AIContextResult context, {
+    required String model,
+    required List<ToolDefinition> tools,
+    CancelToken? cancelToken,
+    String type = 'unknown',
+  }) async {
+    if (!supportsTools) {
+      throw UnsupportedError('Tool calling is not supported by this backend.');
+    }
+    final messages = switch (context) {
+      MessagesContext(:final messages) => messages,
+    };
+    final response = await retryWithBackoff(() => dio.post(
+      getChatEndpoint(model),
+      data: buildToolRequestPayload(messages: messages, model: model, tools: tools),
+      cancelToken: cancelToken,
+    ));
+    return parseToolTurn(response.data);
+  }
 
   @override
   Future<String> generateText(

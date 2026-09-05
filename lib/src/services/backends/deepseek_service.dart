@@ -6,14 +6,20 @@ import '../shared/backend_config.dart';
 import '../shared/request_builder.dart';
 
 class DeepSeekService extends BaseStreamingAiService {
+  @override
+  bool get supportsTools => true;
   DeepSeekService({String? baseUrl, required String apiKey})
     : super(
         Dio(
           BaseOptions(
-            baseUrl: baseUrl ?? BackendConfig.forBackend(ApiBackend.deepseek).baseUrl,
+            baseUrl:
+                baseUrl ??
+                BackendConfig.forBackend(ApiBackend.deepseek).baseUrl,
             headers: {
               'Content-Type': 'application/json',
-              ...BackendConfig.forBackend(ApiBackend.deepseek).authStrategy.getHeaders(apiKey),
+              ...BackendConfig.forBackend(
+                ApiBackend.deepseek,
+              ).authStrategy.getHeaders(apiKey),
             },
           ),
         ),

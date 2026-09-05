@@ -7,31 +7,34 @@ import '../shared/backend_config.dart';
 import '../shared/request_builder.dart';
 
 class OpenRouterService extends BaseStreamingAiService {
+  @override
+  bool get supportsTools => true;
   OpenRouterService({
     String? baseUrl,
     required String apiKey,
     String? appName,
     String? siteUrl,
-  })
-    : super(
-        Dio(
-          BaseOptions(
-            baseUrl: baseUrl ?? BackendConfig.forBackend(ApiBackend.openrouter).baseUrl,
-            headers: {
-              'Content-Type': 'application/json',
-              'HTTP-Referer':
-                  (siteUrl != null && siteUrl.trim().isNotEmpty)
-                      ? siteUrl.trim()
-                      : ApiConfig.openrouterDefaultSiteUrl,
-              'X-Title':
-                  (appName != null && appName.trim().isNotEmpty)
-                      ? appName.trim()
-                      : ApiConfig.openrouterDefaultAppName,
-              ...BackendConfig.forBackend(ApiBackend.openrouter).authStrategy.getHeaders(apiKey),
-            },
-          ),
-        ),
-      );
+  }) : super(
+         Dio(
+           BaseOptions(
+             baseUrl:
+                 baseUrl ??
+                 BackendConfig.forBackend(ApiBackend.openrouter).baseUrl,
+             headers: {
+               'Content-Type': 'application/json',
+               'HTTP-Referer': (siteUrl != null && siteUrl.trim().isNotEmpty)
+                   ? siteUrl.trim()
+                   : ApiConfig.openrouterDefaultSiteUrl,
+               'X-Title': (appName != null && appName.trim().isNotEmpty)
+                   ? appName.trim()
+                   : ApiConfig.openrouterDefaultAppName,
+               ...BackendConfig.forBackend(
+                 ApiBackend.openrouter,
+               ).authStrategy.getHeaders(apiKey),
+             },
+           ),
+         ),
+       );
 
   /// OpenRouter's `/models` endpoint returns a very large payload (hundreds of
   /// models with extensive metadata), which makes fetching noticeably slower

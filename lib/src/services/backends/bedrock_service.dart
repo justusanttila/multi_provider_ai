@@ -13,7 +13,8 @@ class BedrockService extends BaseStreamingAiService {
     : super(
         Dio(
           BaseOptions(
-            baseUrl: baseUrl ?? BackendConfig.forBackend(ApiBackend.bedrock).baseUrl,
+            baseUrl:
+                baseUrl ?? BackendConfig.forBackend(ApiBackend.bedrock).baseUrl,
             headers: {
               'Content-Type': 'application/json',
               // Bedrock bearer API keys are supported for Bedrock and
@@ -63,10 +64,7 @@ class BedrockService extends BaseStreamingAiService {
             },
           )
           .toList(),
-      'inferenceConfig': {
-        'maxTokens': maxTokens,
-        'temperature': temperature,
-      },
+      'inferenceConfig': {'maxTokens': maxTokens, 'temperature': temperature},
     };
   }
 

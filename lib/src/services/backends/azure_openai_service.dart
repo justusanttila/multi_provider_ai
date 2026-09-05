@@ -7,25 +7,29 @@ import '../shared/backend_config.dart';
 import '../shared/request_builder.dart';
 
 class AzureOpenAIService extends BaseStreamingAiService {
+  @override
+  bool get supportsTools => true;
   final String apiVersion;
 
   AzureOpenAIService({
     String? baseUrl,
     required String apiKey,
     this.apiVersion = '2024-02-15-preview',
-  })
-    : super(
-        Dio(
-          BaseOptions(
-            baseUrl: baseUrl ?? BackendConfig.forBackend(ApiBackend.azureOpenai).baseUrl,
-            headers: {
-              'Content-Type': 'application/json',
-              'api-key': apiKey, // Azure uses api-key header instead of Authorization
-            },
-            queryParameters: {'api-version': apiVersion},
-          ),
-        ),
-      );
+  }) : super(
+         Dio(
+           BaseOptions(
+             baseUrl:
+                 baseUrl ??
+                 BackendConfig.forBackend(ApiBackend.azureOpenai).baseUrl,
+             headers: {
+               'Content-Type': 'application/json',
+               'api-key':
+                   apiKey, // Azure uses api-key header instead of Authorization
+             },
+             queryParameters: {'api-version': apiVersion},
+           ),
+         ),
+       );
 
   @override
   Map<String, dynamic> buildRequestPayload({
@@ -76,7 +80,9 @@ class AzureOpenAIService extends BaseStreamingAiService {
           .whereType<Map>()
           .map((item) {
             final typed = Map<String, dynamic>.from(item);
-            return (typed['id'] ?? typed['name'] ?? typed['model'])?.toString() ?? '';
+            return (typed['id'] ?? typed['name'] ?? typed['model'])
+                    ?.toString() ??
+                '';
           })
           .where((id) => id.isNotEmpty)
           .toSet()

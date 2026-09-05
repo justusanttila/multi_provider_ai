@@ -1,3 +1,5 @@
+import 'tool_calling.dart';
+
 class ChatMessage {
   int id;
   int chapterId;
@@ -11,6 +13,8 @@ class ChatMessage {
   promptId; // For assistant messages: links to the user message ID this responds to
   int? branchId; // For branching: associates message with a specific branch
   String? thinkingContent; // For AI thinking/reasoning process
+  String? toolCallId;
+  List<ToolCall> toolCalls;
 
   ChatMessage({
     this.id = 0,
@@ -23,7 +27,19 @@ class ChatMessage {
     this.promptId,
     this.branchId,
     this.thinkingContent,
+    this.toolCallId,
+    this.toolCalls = const [],
   }) : timestamp = timestamp ?? DateTime.now();
+
+  /// Creates the tool-result message that continues a model tool-use turn.
+  factory ChatMessage.toolResult({
+    required String toolCallId,
+    required String content,
+  }) => ChatMessage(
+    content: content,
+    role: 'tool',
+    toolCallId: toolCallId,
+  );
 
   Map<String, dynamic> toJson() => {
     'id': id,
@@ -35,6 +51,7 @@ class ChatMessage {
     'promptId': promptId,
     'branchId': branchId,
     'thinkingContent': thinkingContent,
+    'toolCallId': toolCallId,
   };
 
   factory ChatMessage.fromJson(Map<String, dynamic> json) =>
@@ -46,6 +63,7 @@ class ChatMessage {
           variantIndex: json['variantIndex'] ?? 0,
           promptId: json['promptId'],
           thinkingContent: json['thinkingContent'],
+          toolCallId: json['toolCallId'],
         )
         ..id = json['id']
         ..branchId = json['branchId'];

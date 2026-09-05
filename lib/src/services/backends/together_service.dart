@@ -6,14 +6,20 @@ import '../shared/backend_config.dart';
 import '../shared/request_builder.dart';
 
 class TogetherService extends BaseStreamingAiService {
+  @override
+  bool get supportsTools => true;
   TogetherService({String? baseUrl, required String apiKey})
     : super(
         Dio(
           BaseOptions(
-            baseUrl: baseUrl ?? BackendConfig.forBackend(ApiBackend.together).baseUrl,
+            baseUrl:
+                baseUrl ??
+                BackendConfig.forBackend(ApiBackend.together).baseUrl,
             headers: {
               'Content-Type': 'application/json',
-              ...BackendConfig.forBackend(ApiBackend.together).authStrategy.getHeaders(apiKey),
+              ...BackendConfig.forBackend(
+                ApiBackend.together,
+              ).authStrategy.getHeaders(apiKey),
             },
           ),
         ),

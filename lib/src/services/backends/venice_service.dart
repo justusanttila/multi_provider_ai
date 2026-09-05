@@ -6,14 +6,19 @@ import '../shared/backend_config.dart';
 import '../shared/request_builder.dart';
 
 class VeniceService extends BaseStreamingAiService {
+  @override
+  bool get supportsTools => true;
   VeniceService({String? baseUrl, required String apiKey})
     : super(
         Dio(
           BaseOptions(
-            baseUrl: baseUrl ?? BackendConfig.forBackend(ApiBackend.venice).baseUrl,
+            baseUrl:
+                baseUrl ?? BackendConfig.forBackend(ApiBackend.venice).baseUrl,
             headers: {
               'Content-Type': 'application/json',
-              ...BackendConfig.forBackend(ApiBackend.venice).authStrategy.getHeaders(apiKey),
+              ...BackendConfig.forBackend(
+                ApiBackend.venice,
+              ).authStrategy.getHeaders(apiKey),
             },
           ),
         ),

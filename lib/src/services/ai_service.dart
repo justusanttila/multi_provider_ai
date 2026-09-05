@@ -1,8 +1,12 @@
 import 'package:dio/dio.dart';
 import '../models/ai_context_result.dart';
 import './streaming_chunk.dart';
+import '../models/tool_calling.dart';
 
 abstract class AiService {
+  /// Whether this backend has a native tool-calling translation.
+  bool get supportsTools => false;
+
   Future<String> generateText(
     AIContextResult context, {
     required String model,
@@ -19,9 +23,29 @@ abstract class AiService {
     String type = 'unknown',
   });
   Future<List<String>> fetchModels();
+
+  /// Generates one model turn, including any native tool calls.
+  Future<ToolTurn> generateToolTurn(
+    AIContextResult context, {
+    required String model,
+    required List<ToolDefinition> tools,
+    CancelToken? cancelToken,
+    String type = 'unknown',
+  });
 }
 
 class MockAiService implements AiService {
+  @override
+  bool get supportsTools => true;
+
+  @override
+  Future<ToolTurn> generateToolTurn(
+    AIContextResult context, {
+    required String model,
+    required List<ToolDefinition> tools,
+    CancelToken? cancelToken,
+    String type = 'unknown',
+  }) async => ToolTurn(text: await generateText(context, model: model, cancelToken: cancelToken, type: type));
   @override
   Future<String> generateText(
     AIContextResult context, {

@@ -11,22 +11,29 @@ import '../shared/request_builder.dart';
 import '../thinking_token_parser.dart';
 
 class OpenaiCompatibleService extends BaseStreamingAiService {
+  @override
+  bool get supportsTools => true;
   final String? apiKey;
 
   OpenaiCompatibleService({String? baseUrl, required this.apiKey})
     : super(
         Dio(
           BaseOptions(
-            baseUrl: baseUrl ?? BackendConfig.forBackend(ApiBackend.openaicompatible).baseUrl,
+            baseUrl:
+                baseUrl ??
+                BackendConfig.forBackend(ApiBackend.openaicompatible).baseUrl,
             headers: {
               'Content-Type': 'application/json',
-              ...BackendConfig.forBackend(ApiBackend.openaicompatible).authStrategy.getHeaders(apiKey),
+              ...BackendConfig.forBackend(
+                ApiBackend.openaicompatible,
+              ).authStrategy.getHeaders(apiKey),
             },
             connectTimeout: const Duration(seconds: 10),
             receiveTimeout: const Duration(seconds: 30),
           ),
         ),
-        thinkingConfig: ThinkingTokenConfig.none, // Auto-detect thinking format at runtime
+        thinkingConfig:
+            ThinkingTokenConfig.none, // Auto-detect thinking format at runtime
       );
 
   @override
@@ -68,7 +75,9 @@ class OpenaiCompatibleService extends BaseStreamingAiService {
       throw Exception(ErrorMessages.modelsFetchFailed);
     } catch (e) {
       if (e is DioException && e.type == DioExceptionType.connectionError) {
-        throw Exception('Cannot reach OpenAI Compatible backend at ${dio.options.baseUrl}. Please check the URL and ensure the server is running.');
+        throw Exception(
+          'Cannot reach OpenAI Compatible backend at ${dio.options.baseUrl}. Please check the URL and ensure the server is running.',
+        );
       }
       rethrow;
     }
@@ -81,7 +90,12 @@ class OpenaiCompatibleService extends BaseStreamingAiService {
     CancelToken? cancelToken,
     String type = 'unknown',
   }) async {
-    return await super.generateText(context, model: model, cancelToken: cancelToken, type: type);
+    return await super.generateText(
+      context,
+      model: model,
+      cancelToken: cancelToken,
+      type: type,
+    );
   }
 
   @override
