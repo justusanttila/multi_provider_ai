@@ -35,6 +35,10 @@ export 'src/services/ai_service_factory.dart';
 export 'src/services/shared/auth_strategies.dart';
 export 'src/services/shared/backend_config.dart';
 export 'src/services/shared/request_builder.dart';
+export 'src/services/tool_capabilities.dart';
+export 'src/services/tool_coordinator.dart';
+export 'src/services/tool_failures.dart';
+export 'src/services/tool_validation.dart';
 
 // Backends
 export 'src/services/backends/openai_service.dart';

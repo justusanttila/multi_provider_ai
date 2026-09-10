@@ -14,9 +14,13 @@ import './ai_service.dart';
 import './streaming_chunk.dart';
 import './thinking_token_parser.dart';
 import './shared/request_builder.dart';
+import './tool_capabilities.dart';
+import './tool_failures.dart';
+import './tool_validation.dart';
 
 /// Base class for AI services that support streaming responses
-abstract class BaseStreamingAiService extends AiService {
+abstract class BaseStreamingAiService extends AiService
+    implements ToolCapabilitiesProvider {
   final Dio dio;
   ThinkingTokenParser _thinkingParser;
   final StringBuffer _autoDetectProbeBuffer = StringBuffer();
@@ -224,7 +228,7 @@ abstract class BaseStreamingAiService extends AiService {
   String get modelsEndpoint => '/models';
 
   @override
-  bool get supportsTools => false;
+  ToolCapabilities get toolCapabilities => ToolCapabilities.none;
 
   /// Builds a tool-enabled request. OpenAI-compatible backends share this
   /// shape; providers with a distinct protocol override it.
@@ -232,38 +236,90 @@ abstract class BaseStreamingAiService extends AiService {
     required List<ChatMessage> messages,
     required String model,
     required List<ToolDefinition> tools,
+    ToolChoice toolChoice = const ToolChoice.auto(),
+    double temperature = 0.6,
+    int maxTokens = 4096,
   }) {
     final payload = buildRequestPayload(
       messages: messages,
       model: model,
-      temperature: 0.6,
-      maxTokens: 4096,
+      temperature: temperature,
+      maxTokens: maxTokens,
       stream: false,
     );
     payload['tools'] = RequestBuilder.buildTools(tools);
-    payload['tool_choice'] = 'auto';
+    payload['tool_choice'] = RequestBuilder.buildToolChoice(toolChoice);
     return payload;
   }
 
   /// Converts an OpenAI-compatible response into the canonical tool turn.
   ToolTurn parseToolTurn(dynamic data) {
-    final choice = (data['choices'] as List).first as Map;
+    if (data is! Map ||
+        data['choices'] is! List ||
+        (data['choices'] as List).isEmpty) {
+      throw const MalformedProviderResponseFailure(
+        'Tool response is missing choices.',
+      );
+    }
+    final choice = (data['choices'] as List).first;
+    if (choice is! Map || choice['message'] is! Map) {
+      throw const MalformedProviderResponseFailure(
+        'Tool response is missing an assistant message.',
+      );
+    }
     final message = choice['message'] as Map;
     final calls = <ToolCall>[];
-    for (final raw in (message['tool_calls'] as List? ?? const [])) {
+    final rawCalls = message['tool_calls'];
+    if (rawCalls != null && rawCalls is! List)
+      throw const MalformedProviderResponseFailure(
+        'Tool calls must be a list.',
+      );
+    for (final raw in (rawCalls as List? ?? const [])) {
+      if (raw is! Map || raw['function'] is! Map)
+        throw const MalformedProviderResponseFailure(
+          'Malformed tool call in provider response.',
+        );
       final function = raw['function'] as Map;
       final rawArguments = function['arguments'];
-      final arguments = rawArguments is String
-          ? jsonDecode(rawArguments) as Map<String, dynamic>
-          : Map<String, dynamic>.from(rawArguments as Map? ?? const {});
-      calls.add(ToolCall(
-        id: raw['id'] as String,
-        name: function['name'] as String,
-        arguments: arguments,
-      ));
+      if (rawArguments is! String ||
+          utf8.encode(rawArguments).length > 64 * 1024)
+        throw const MalformedToolArgumentsFailure(
+          'Tool arguments must be a bounded JSON string.',
+        );
+      try {
+        final decoded = jsonDecode(rawArguments);
+        if (decoded is! Map)
+          throw const MalformedToolArgumentsFailure(
+            'Tool arguments must decode to an object.',
+          );
+        if (raw['id'] is! String || function['name'] is! String)
+          throw const MalformedProviderResponseFailure(
+            'Tool call is missing an ID or name.',
+          );
+        calls.add(
+          ToolCall(
+            id: raw['id'] as String,
+            name: function['name'] as String,
+            arguments: Map<String, dynamic>.from(decoded),
+          ),
+        );
+      } on ToolFailure {
+        rethrow;
+      } on ToolFormatException catch (error) {
+        throw MalformedProviderResponseFailure(error.message);
+      } on FormatException {
+        throw const MalformedToolArgumentsFailure(
+          'Tool arguments are not valid JSON.',
+        );
+      }
     }
+    final content = message['content'];
+    if (content != null && content is! String)
+      throw const MalformedProviderResponseFailure(
+        'Assistant tool response content must be text or null.',
+      );
     return ToolTurn(
-      text: message['content'] as String? ?? '',
+      text: content as String? ?? '',
       toolCalls: calls,
       stopReason: choice['finish_reason'] as String?,
     );
@@ -276,18 +332,61 @@ abstract class BaseStreamingAiService extends AiService {
     required List<ToolDefinition> tools,
     CancelToken? cancelToken,
     String type = 'unknown',
+  }) => generateToolTurnWithOptions(
+    context,
+    model: model,
+    tools: tools,
+    cancelToken: cancelToken,
+  );
+
+  /// Tool-turn variant with request controls, kept off [AiService] so older
+  /// third-party `implements AiService` classes remain source-compatible.
+  Future<ToolTurn> generateToolTurnWithOptions(
+    AIContextResult context, {
+    required String model,
+    required List<ToolDefinition> tools,
+    CancelToken? cancelToken,
+    ToolChoice toolChoice = const ToolChoice.auto(),
+    double temperature = 0.6,
+    int maxTokens = 4096,
   }) async {
-    if (!supportsTools) {
-      throw UnsupportedError('Tool calling is not supported by this backend.');
+    if (!toolCapabilities.nonStreamingToolCalls) {
+      throw const UnsupportedToolCapabilityFailure(
+        'Tool calling is not supported by this backend.',
+      );
+    }
+    if (toolChoice is ToolChoiceNamed || toolChoice is ToolChoiceRequired) {
+      if (!toolCapabilities.forcedToolChoice)
+        throw const UnsupportedToolCapabilityFailure(
+          'This backend does not support forced tool choice.',
+        );
+    }
+    ToolValidator.validateDefinitions(tools);
+    if (toolChoice case ToolChoiceNamed(:final name)) {
+      if (!tools.any((tool) => tool.name == name)) {
+        throw InvalidToolDefinitionFailure(
+          'Named tool choice is not registered.',
+          context: {'name': name},
+        );
+      }
     }
     final messages = switch (context) {
       MessagesContext(:final messages) => messages,
     };
-    final response = await retryWithBackoff(() => dio.post(
-      getChatEndpoint(model),
-      data: buildToolRequestPayload(messages: messages, model: model, tools: tools),
-      cancelToken: cancelToken,
-    ));
+    final response = await retryWithBackoff(
+      () => dio.post(
+        getChatEndpoint(model),
+        data: buildToolRequestPayload(
+          messages: messages,
+          model: model,
+          tools: tools,
+          toolChoice: toolChoice,
+          temperature: temperature,
+          maxTokens: maxTokens,
+        ),
+        cancelToken: cancelToken,
+      ),
+    );
     return parseToolTurn(response.data);
   }
 

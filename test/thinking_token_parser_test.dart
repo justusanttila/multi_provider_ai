@@ -67,18 +67,14 @@ void main() {
 
     test('yields nothing for empty input', () async {
       final parser = ThinkingTokenParser(ThinkingTokenConfig.none);
-      final chunks = await collectChunks(
-        parser.parse('', StringBuffer()),
-      );
+      final chunks = await collectChunks(parser.parse('', StringBuffer()));
       expect(chunks, isEmpty);
     });
   });
 
   group('ThinkingTokenParser - xmlThinkTags', () {
     test('separates thinking from text content', () async {
-      final parser = ThinkingTokenParser(
-        ThinkingTokenConfig.xmlThinkTags,
-      );
+      final parser = ThinkingTokenParser(ThinkingTokenConfig.xmlThinkTags);
       final outputBuffer = StringBuffer();
 
       var chunks = await collectChunks(
@@ -88,24 +84,17 @@ void main() {
         ),
       );
       // Flush any tail held back for cross-chunk tag detection.
-      chunks.addAll(
-        await collectChunks(parser.flushRemaining(outputBuffer)),
-      );
+      chunks.addAll(await collectChunks(parser.flushRemaining(outputBuffer)));
 
       expect(chunks.length, equals(2));
       expect(chunks[0].type, equals(ChunkType.thinking));
-      expect(
-        chunks[0].thinkingContent,
-        equals('I should respond politely'),
-      );
+      expect(chunks[0].thinkingContent, equals('I should respond politely'));
       expect(chunks[1].type, equals(ChunkType.text));
       expect(chunks[1].textContent, equals('Hello!'));
     });
 
     test('handles text-only content (no think tags)', () async {
-      final parser = ThinkingTokenParser(
-        ThinkingTokenConfig.xmlThinkTags,
-      );
+      final parser = ThinkingTokenParser(ThinkingTokenConfig.xmlThinkTags);
       final outputBuffer = StringBuffer();
 
       final chunks = await collectChunks(
@@ -114,16 +103,11 @@ void main() {
       // The parser may hold back a tail for potential split-tag detection.
       // Any held-back text will be in the outputBuffer but not emitted as a
       // chunk until flushed.
-      final flushed = await collectChunks(
-        parser.flushRemaining(outputBuffer),
-      );
+      final flushed = await collectChunks(parser.flushRemaining(outputBuffer));
       final allChunks = [...chunks, ...flushed];
 
       // After flushing, all text should be accounted for.
-      expect(
-        allChunks.where((c) => c.type == ChunkType.text),
-        isNotEmpty,
-      );
+      expect(allChunks.where((c) => c.type == ChunkType.text), isNotEmpty);
       final allText = allChunks
           .where((c) => c.type == ChunkType.text)
           .map((c) => c.textContent)
@@ -132,9 +116,7 @@ void main() {
     });
 
     test('handles thinking-only content', () async {
-      final parser = ThinkingTokenParser(
-        ThinkingTokenConfig.xmlThinkTags,
-      );
+      final parser = ThinkingTokenParser(ThinkingTokenConfig.xmlThinkTags);
       final outputBuffer = StringBuffer();
 
       final chunks = await collectChunks(
@@ -146,11 +128,8 @@ void main() {
       expect(chunks[0].thinkingContent, equals('internal reasoning'));
     });
 
-    test('handles streaming across multiple chunks with split tag',
-        () async {
-      final parser = ThinkingTokenParser(
-        ThinkingTokenConfig.xmlThinkTags,
-      );
+    test('handles streaming across multiple chunks with split tag', () async {
+      final parser = ThinkingTokenParser(ThinkingTokenConfig.xmlThinkTags);
       final outputBuffer = StringBuffer();
 
       // Feed the full content one character at a time to simulate extreme
@@ -158,9 +137,7 @@ void main() {
       const full = '<think>thinking text</think>response text';
       var allChunks = <StreamingChunk>[];
       for (var i = 0; i < full.length; i++) {
-        final chunks = await collectChunks(
-          parser.parse(full[i], outputBuffer),
-        );
+        final chunks = await collectChunks(parser.parse(full[i], outputBuffer));
         allChunks.addAll(chunks);
       }
       allChunks.addAll(
@@ -181,45 +158,30 @@ void main() {
     });
 
     test('handles empty thinking blocks', () async {
-      final parser = ThinkingTokenParser(
-        ThinkingTokenConfig.xmlThinkTags,
-      );
+      final parser = ThinkingTokenParser(ThinkingTokenConfig.xmlThinkTags);
       final outputBuffer = StringBuffer();
 
       var chunks = await collectChunks(
         parser.parse('<think></think>after', outputBuffer),
       );
-      chunks.addAll(
-        await collectChunks(parser.flushRemaining(outputBuffer)),
-      );
+      chunks.addAll(await collectChunks(parser.flushRemaining(outputBuffer)));
 
       // Empty thinking block produces no thinking chunk, only text.
-      final textChunks =
-          chunks.where((c) => c.type == ChunkType.text).toList();
+      final textChunks = chunks.where((c) => c.type == ChunkType.text).toList();
       expect(textChunks.length, greaterThanOrEqualTo(1));
-      expect(
-        textChunks.map((c) => c.textContent).join(),
-        equals('after'),
-      );
+      expect(textChunks.map((c) => c.textContent).join(), equals('after'));
     });
   });
 
   group('ThinkingTokenParser - xmlThinkingTags', () {
     test('separates thinking from text content', () async {
-      final parser = ThinkingTokenParser(
-        ThinkingTokenConfig.xmlThinkingTags,
-      );
+      final parser = ThinkingTokenParser(ThinkingTokenConfig.xmlThinkingTags);
       final outputBuffer = StringBuffer();
 
       var chunks = await collectChunks(
-        parser.parse(
-          '<thinking>analysis</thinking>Result',
-          outputBuffer,
-        ),
+        parser.parse('<thinking>analysis</thinking>Result', outputBuffer),
       );
-      chunks.addAll(
-        await collectChunks(parser.flushRemaining(outputBuffer)),
-      );
+      chunks.addAll(await collectChunks(parser.flushRemaining(outputBuffer)));
 
       expect(chunks.length, equals(2));
       expect(chunks[0].type, equals(ChunkType.thinking));
@@ -237,9 +199,7 @@ void main() {
       var chunks = await collectChunks(
         parser.parse('<think>reasoning</think>output', outputBuffer),
       );
-      chunks.addAll(
-        await collectChunks(parser.flushRemaining(outputBuffer)),
-      );
+      chunks.addAll(await collectChunks(parser.flushRemaining(outputBuffer)));
 
       expect(chunks.length, equals(2));
       expect(chunks[0].type, equals(ChunkType.thinking));
@@ -250,24 +210,20 @@ void main() {
   });
 
   group('ThinkingTokenParser - flushRemaining', () {
-    test('flushes untagged text held back as potential tag prefix',
-        () async {
-      final parser = ThinkingTokenParser(
-        ThinkingTokenConfig.xmlThinkTags,
-      );
+    test('flushes untagged text held back as potential tag prefix', () async {
+      final parser = ThinkingTokenParser(ThinkingTokenConfig.xmlThinkTags);
       final outputBuffer = StringBuffer();
 
       // Parse text shorter than tag tail — all of it gets held back.
-      final chunks = await collectChunks(
-        parser.parse('short', outputBuffer),
+      final chunks = await collectChunks(parser.parse('short', outputBuffer));
+      expect(
+        chunks,
+        isEmpty,
+        reason: 'short text held as potential tag prefix',
       );
-      expect(chunks, isEmpty,
-          reason: 'short text held as potential tag prefix');
 
       // flushRemaining should release it.
-      final flushed = await collectChunks(
-        parser.flushRemaining(outputBuffer),
-      );
+      final flushed = await collectChunks(parser.flushRemaining(outputBuffer));
       expect(flushed.length, equals(1));
       expect(flushed[0].type, equals(ChunkType.text));
       expect(flushed[0].textContent, equals('short'));

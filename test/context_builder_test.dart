@@ -44,10 +44,14 @@ void main() {
       final msgContext = result as MessagesContext;
       // system + user + assistant (border and break filtered)
       expect(msgContext.messages.length, equals(3));
-      expect(msgContext.messages.any((m) => m.role == MessageRole.border),
-          isFalse);
-      expect(msgContext.messages.any((m) => m.role == MessageRole.breakRole),
-          isFalse);
+      expect(
+        msgContext.messages.any((m) => m.role == MessageRole.border),
+        isFalse,
+      );
+      expect(
+        msgContext.messages.any((m) => m.role == MessageRole.breakRole),
+        isFalse,
+      );
     });
 
     test('applies prefix to empty assistant messages', () {
@@ -86,12 +90,13 @@ void main() {
     });
 
     test('includes additionalMessages before the conversation', () {
-      final messages = [
-        ChatMessage(content: 'Hello', role: MessageRole.user),
-      ];
+      final messages = [ChatMessage(content: 'Hello', role: MessageRole.user)];
       final additional = [
-        ChatMessage(content: 'Setup context', role: MessageRole.system,
-          chapterId: 0),
+        ChatMessage(
+          content: 'Setup context',
+          role: MessageRole.system,
+          chapterId: 0,
+        ),
       ];
 
       final result = ContextBuilder.buildAIContext(
@@ -102,19 +107,26 @@ void main() {
       );
 
       final msgContext = result as MessagesContext;
-      expect(msgContext.messages.length, equals(3)); // 1 system prompt + 1 additional + 1 user
+      expect(
+        msgContext.messages.length,
+        equals(3),
+      ); // 1 system prompt + 1 additional + 1 user
       expect(msgContext.messages[0].content, equals('System')); // system prompt
-      expect(msgContext.messages[1].content, equals('Setup context')); // additional
+      expect(
+        msgContext.messages[1].content,
+        equals('Setup context'),
+      ); // additional
       expect(msgContext.messages[2].content, equals('Hello'));
     });
 
     test('includes additionalMessagesAfter after the conversation', () {
-      final messages = [
-        ChatMessage(content: 'Hello', role: MessageRole.user),
-      ];
+      final messages = [ChatMessage(content: 'Hello', role: MessageRole.user)];
       final after = [
-        ChatMessage(content: 'Post context', role: MessageRole.system,
-          chapterId: 0),
+        ChatMessage(
+          content: 'Post context',
+          role: MessageRole.system,
+          chapterId: 0,
+        ),
       ];
 
       final result = ContextBuilder.buildAIContext(

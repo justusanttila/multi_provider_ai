@@ -14,10 +14,7 @@ void main() {
   group('OpenAI backend', () {
     test('constructor sets correct base URL by default', () {
       final service = OpenAIService(apiKey: 'sk-test');
-      expect(
-        service.dio.options.baseUrl,
-        equals('https://api.openai.com/v1'),
-      );
+      expect(service.dio.options.baseUrl, equals('https://api.openai.com/v1'));
     });
 
     test('constructor accepts custom base URL', () {
@@ -103,8 +100,10 @@ void main() {
 
     test('getChatEndpoint returns Anthropic-specific endpoint', () {
       final service = AnthropicService(apiKey: 'sk-ant-test');
-      expect(service.getChatEndpoint('claude-sonnet-4-20250514'),
-          equals('/messages'));
+      expect(
+        service.getChatEndpoint('claude-sonnet-4-20250514'),
+        equals('/messages'),
+      );
     });
   });
 
@@ -137,10 +136,7 @@ void main() {
   group('Mistral backend', () {
     test('constructor sets correct base URL', () {
       final service = MistralService(apiKey: 'mistral-key');
-      expect(
-        service.dio.options.baseUrl,
-        equals('https://api.mistral.ai/v1'),
-      );
+      expect(service.dio.options.baseUrl, equals('https://api.mistral.ai/v1'));
     });
 
     test('buildRequestPayload includes model', () {
@@ -160,14 +156,10 @@ void main() {
   group('Grok backend', () {
     test('constructor sets correct base URL', () {
       final service = GrokService(apiKey: 'xai-key');
-      expect(
-        service.dio.options.baseUrl,
-        equals('https://api.x.ai/v1'),
-      );
+      expect(service.dio.options.baseUrl, equals('https://api.x.ai/v1'));
     });
 
-    test('buildRequestPayload includes stream_options for streaming',
-        () {
+    test('buildRequestPayload includes stream_options for streaming', () {
       final service = GrokService(apiKey: 'xai-key');
       final payload = service.buildRequestPayload(
         messages: [ChatMessage(content: 'Hi', role: 'user')],
@@ -207,9 +199,7 @@ void main() {
       final service = GoogleService(apiKey: 'google-key');
       expect(
         service.dio.options.baseUrl,
-        equals(
-          'https://generativelanguage.googleapis.com/v1beta',
-        ),
+        equals('https://generativelanguage.googleapis.com/v1beta'),
       );
     });
 

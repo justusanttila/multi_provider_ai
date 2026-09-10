@@ -5,10 +5,11 @@ import '../../constants/api_config.dart';
 import '../../utils/error_messages.dart';
 import '../shared/backend_config.dart';
 import '../shared/request_builder.dart';
+import '../tool_capabilities.dart';
 
 class AzureOpenAIService extends BaseStreamingAiService {
   @override
-  bool get supportsTools => true;
+  ToolCapabilities get toolCapabilities => ToolCapabilities.openAiCompatible;
   final String apiVersion;
 
   AzureOpenAIService({

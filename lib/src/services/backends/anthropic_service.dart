@@ -5,6 +5,8 @@ import '../../constants/api_config.dart';
 import '../../constants/message_roles.dart';
 import '../../models/tool_calling.dart';
 import '../shared/backend_config.dart';
+import '../tool_capabilities.dart';
+import '../tool_failures.dart';
 
 class AnthropicService extends BaseStreamingAiService {
   AnthropicService({String? baseUrl, required String apiKey})
@@ -64,21 +66,31 @@ class AnthropicService extends BaseStreamingAiService {
   }
 
   @override
-  bool get supportsTools => true;
+  ToolCapabilities get toolCapabilities => ToolCapabilities.anthropic;
 
   @override
   Map<String, dynamic> buildToolRequestPayload({
     required List<ChatMessage> messages,
     required String model,
     required List<ToolDefinition> tools,
+    ToolChoice toolChoice = const ToolChoice.auto(),
+    double temperature = 0.6,
+    int maxTokens = 4096,
   }) {
-    final payload = buildRequestPayload(
-      messages: messages,
-      model: model,
-      temperature: 0.6,
-      maxTokens: 4096,
-      stream: false,
-    );
+    final systemPrompts = messages
+        .where((message) => message.role == MessageRole.system)
+        .map((message) => message.content.trim())
+        .where((content) => content.isNotEmpty)
+        .toList();
+    final payload = <String, dynamic>{
+      'model': model,
+      'messages': _buildToolMessages(messages),
+      'max_tokens': maxTokens,
+      'temperature': temperature,
+      'stream': false,
+    };
+    if (systemPrompts.isNotEmpty)
+      payload['system'] = systemPrompts.join('\n\n');
     payload['tools'] = [
       for (final tool in tools)
         {
@@ -90,21 +102,92 @@ class AnthropicService extends BaseStreamingAiService {
     return payload;
   }
 
+  List<Map<String, dynamic>> _buildToolMessages(List<ChatMessage> messages) {
+    final result = <Map<String, dynamic>>[];
+    final pendingToolResults = <Map<String, dynamic>>[];
+
+    void flushToolResults() {
+      if (pendingToolResults.isEmpty) return;
+      result.add({
+        'role': MessageRole.user,
+        'content': List<Map<String, dynamic>>.from(pendingToolResults),
+      });
+      pendingToolResults.clear();
+    }
+
+    for (final message in messages) {
+      if (message.role == MessageRole.system) continue;
+      if (message.role == MessageRole.tool) {
+        if (message.toolCallId == null || message.toolCallId!.trim().isEmpty) {
+          throw const MalformedProviderResponseFailure(
+            'A tool result message is missing toolCallId.',
+          );
+        }
+        pendingToolResults.add({
+          'type': 'tool_result',
+          'tool_use_id': message.toolCallId,
+          'content': message.content,
+          if (message.toolResultIsError) 'is_error': true,
+        });
+        continue;
+      }
+      flushToolResults();
+      if (message.role == MessageRole.assistant) {
+        final blocks = <Map<String, dynamic>>[];
+        if (message.content.isNotEmpty)
+          blocks.add({'type': 'text', 'text': message.content});
+        for (final call in message.toolCalls) {
+          blocks.add({
+            'type': 'tool_use',
+            'id': call.id,
+            'name': call.name,
+            'input': call.arguments,
+          });
+        }
+        if (blocks.isNotEmpty)
+          result.add({'role': MessageRole.assistant, 'content': blocks});
+      } else {
+        result.add({'role': MessageRole.user, 'content': message.content});
+      }
+    }
+    flushToolResults();
+    return result;
+  }
+
   @override
   ToolTurn parseToolTurn(dynamic data) {
+    if (data is! Map || data['content'] is! List) {
+      throw const MalformedProviderResponseFailure(
+        'Anthropic tool response is missing content blocks.',
+      );
+    }
     final text = StringBuffer();
     final calls = <ToolCall>[];
-    for (final block in (data['content'] as List? ?? const [])) {
+    for (final block in data['content'] as List) {
+      if (block is! Map || block['type'] is! String) {
+        throw const MalformedProviderResponseFailure(
+          'Anthropic returned a malformed content block.',
+        );
+      }
       if (block['type'] == 'text') {
-        text.write(block['text'] as String? ?? '');
+        if (block['text'] is! String)
+          throw const MalformedProviderResponseFailure(
+            'Anthropic text block is malformed.',
+          );
+        text.write(block['text'] as String);
       } else if (block['type'] == 'tool_use') {
+        if (block['id'] is! String ||
+            block['name'] is! String ||
+            block['input'] is! Map) {
+          throw const MalformedProviderResponseFailure(
+            'Anthropic tool-use block is malformed.',
+          );
+        }
         calls.add(
           ToolCall(
             id: block['id'] as String,
             name: block['name'] as String,
-            arguments: Map<String, dynamic>.from(
-              block['input'] as Map? ?? const {},
-            ),
+            arguments: Map<String, dynamic>.from(block['input'] as Map),
           ),
         );
       }
@@ -112,7 +195,9 @@ class AnthropicService extends BaseStreamingAiService {
     return ToolTurn(
       text: text.toString(),
       toolCalls: calls,
-      stopReason: data['stop_reason'] as String?,
+      stopReason: data['stop_reason'] is String
+          ? data['stop_reason'] as String
+          : null,
     );
   }
 

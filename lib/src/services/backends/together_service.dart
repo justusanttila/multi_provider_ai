@@ -4,10 +4,11 @@ import '../../models/chat_message.dart';
 import '../../constants/api_config.dart';
 import '../shared/backend_config.dart';
 import '../shared/request_builder.dart';
+import '../tool_capabilities.dart';
 
 class TogetherService extends BaseStreamingAiService {
   @override
-  bool get supportsTools => true;
+  ToolCapabilities get toolCapabilities => ToolCapabilities.openAiCompatible;
   TogetherService({String? baseUrl, required String apiKey})
     : super(
         Dio(

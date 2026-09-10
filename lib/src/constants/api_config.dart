@@ -20,7 +20,8 @@ class ApiConfig {
   static const String anthropicDefaultModel = '';
 
   // Google
-  static const String googleBaseUrl = 'https://generativelanguage.googleapis.com/v1beta';
+  static const String googleBaseUrl =
+      'https://generativelanguage.googleapis.com/v1beta';
   static const String googleDefaultModel = '';
 
   // Mistral

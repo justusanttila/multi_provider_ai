@@ -34,9 +34,6 @@ class AnthropicAuthStrategy implements AuthStrategy {
     if (apiKey == null || apiKey.isEmpty) {
       return {};
     }
-    return {
-      'x-api-key': apiKey,
-      'anthropic-version': '2023-06-01',
-    };
+    return {'x-api-key': apiKey, 'anthropic-version': '2023-06-01'};
   }
 }

@@ -5,10 +5,11 @@ import '../../constants/api_config.dart';
 import '../../utils/error_messages.dart';
 import '../shared/backend_config.dart';
 import '../shared/request_builder.dart';
+import '../tool_capabilities.dart';
 
 class OpenRouterService extends BaseStreamingAiService {
   @override
-  bool get supportsTools => true;
+  ToolCapabilities get toolCapabilities => ToolCapabilities.openAiCompatible;
   OpenRouterService({
     String? baseUrl,
     required String apiKey,

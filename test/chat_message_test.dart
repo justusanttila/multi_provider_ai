@@ -4,10 +4,7 @@ import 'package:multi_provider_ai/src/models/chat_message.dart';
 void main() {
   group('ChatMessage', () {
     test('creates with required fields', () {
-      final msg = ChatMessage(
-        content: 'Hello',
-        role: 'user',
-      );
+      final msg = ChatMessage(content: 'Hello', role: 'user');
       expect(msg.content, equals('Hello'));
       expect(msg.role, equals('user'));
       expect(msg.id, equals(0));
@@ -58,7 +55,8 @@ void main() {
       );
 
       final json = original.toJson();
-      json['chapterId'] = original.chapterId; // fromJson doesn't parse chapterId
+      json['chapterId'] =
+          original.chapterId; // fromJson doesn't parse chapterId
       final recreated = ChatMessage.fromJson(json);
 
       expect(recreated.id, equals(original.id));

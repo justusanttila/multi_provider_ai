@@ -2,9 +2,10 @@ import 'package:dio/dio.dart';
 import '../models/ai_context_result.dart';
 import './streaming_chunk.dart';
 import '../models/tool_calling.dart';
+import 'tool_capabilities.dart';
 
 abstract class AiService {
-  /// Whether this backend has a native tool-calling translation.
+  /// Compatibility getter for non-streaming tool use.
   bool get supportsTools => false;
 
   Future<String> generateText(
@@ -45,7 +46,14 @@ class MockAiService implements AiService {
     required List<ToolDefinition> tools,
     CancelToken? cancelToken,
     String type = 'unknown',
-  }) async => ToolTurn(text: await generateText(context, model: model, cancelToken: cancelToken, type: type));
+  }) async => ToolTurn(
+    text: await generateText(
+      context,
+      model: model,
+      cancelToken: cancelToken,
+      type: type,
+    ),
+  );
   @override
   Future<String> generateText(
     AIContextResult context, {
@@ -120,7 +128,8 @@ class MockAiService implements AiService {
 
     // Return mock JSON response for brainstorming
     if (type == 'brainstorm') {
-      final jsonResponse = '''I'd love to help you brainstorm some character ideas! First, could you tell me a bit about your story? What genre are you writing in, and what kind of characters do you need?
+      final jsonResponse =
+          '''I'd love to help you brainstorm some character ideas! First, could you tell me a bit about your story? What genre are you writing in, and what kind of characters do you need?
 
 For example, are you looking for:
 - A protagonist with a compelling backstory?
@@ -165,5 +174,21 @@ What do you think of these? Do any of them spark ideas for your story, or would 
   @override
   Future<List<String>> fetchModels() async {
     return ['mock-model'];
+  }
+}
+
+/// Capability access that does not break existing `implements AiService`
+/// consumers. Package backends expose their verified contract through
+/// [ToolCapabilitiesProvider]; older implementations retain the legacy
+/// [AiService.supportsTools] behavior.
+extension AiServiceToolCapabilities on AiService {
+  ToolCapabilities get toolCapabilities {
+    final service = this;
+    if (service is ToolCapabilitiesProvider) {
+      return (service as ToolCapabilitiesProvider).toolCapabilities;
+    }
+    return supportsTools
+        ? ToolCapabilities.legacySupportsTools
+        : ToolCapabilities.none;
   }
 }

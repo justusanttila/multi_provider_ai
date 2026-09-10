@@ -1,36 +1,317 @@
+import 'dart:collection';
+
+/// A typed format error for values received from persistence or a provider.
+class ToolFormatException extends FormatException {
+  ToolFormatException(String message, [String? source])
+    : super(message, source);
+}
+
+/// The requested tool-selection behavior for a tool-enabled turn.
+sealed class ToolChoice {
+  const ToolChoice();
+
+  const factory ToolChoice.auto() = ToolChoiceAuto;
+  const factory ToolChoice.none() = ToolChoiceNone;
+  const factory ToolChoice.required() = ToolChoiceRequired;
+  const factory ToolChoice.named(String name) = ToolChoiceNamed;
+}
+
+class ToolChoiceAuto extends ToolChoice {
+  const ToolChoiceAuto();
+}
+
+class ToolChoiceNone extends ToolChoice {
+  const ToolChoiceNone();
+}
+
+class ToolChoiceRequired extends ToolChoice {
+  const ToolChoiceRequired();
+}
+
+class ToolChoiceNamed extends ToolChoice {
+  const ToolChoiceNamed(this.name) : assert(name != '');
+  final String name;
+}
+
 /// A provider-neutral function exposed to a model.
 class ToolDefinition {
-  const ToolDefinition({
-    required this.name,
-    required this.description,
-    required this.inputSchema,
-  });
+  ToolDefinition({
+    required String name,
+    required String description,
+    required Map<String, dynamic> inputSchema,
+  }) : name = _nonEmpty(name, 'Tool definition name'),
+       description = description,
+       inputSchema = _immutableObject(
+         inputSchema,
+         'Tool definition inputSchema',
+       );
 
   final String name;
   final String description;
   final Map<String, dynamic> inputSchema;
+
+  Map<String, dynamic> toJson() => {
+    'name': name,
+    'description': description,
+    'inputSchema': _mutableObject(inputSchema),
+  };
+
+  factory ToolDefinition.fromJson(Map<String, dynamic> json) {
+    final schema = json['inputSchema'];
+    if (schema is! Map) {
+      throw ToolFormatException(
+        'Tool definition inputSchema must be an object.',
+      );
+    }
+    final name = json['name'];
+    final description = json['description'];
+    if (name is! String || description is! String) {
+      throw ToolFormatException(
+        'Tool definition name and description must be strings.',
+      );
+    }
+    return ToolDefinition(
+      name: name,
+      description: description,
+      inputSchema: Map<String, dynamic>.from(schema),
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is ToolDefinition &&
+      name == other.name &&
+      description == other.description &&
+      _jsonEquals(inputSchema, other.inputSchema);
+
+  @override
+  int get hashCode => Object.hash(name, description, _jsonHash(inputSchema));
 }
 
 /// A complete tool invocation emitted by a model.
 class ToolCall {
-  const ToolCall({
-    required this.id,
-    required this.name,
-    required this.arguments,
-  });
+  ToolCall({
+    required String id,
+    required String name,
+    required Map<String, dynamic> arguments,
+  }) : id = _nonEmpty(id, 'Tool call ID'),
+       name = _nonEmpty(name, 'Tool call name'),
+       arguments = _immutableObject(arguments, 'Tool call arguments');
 
   final String id;
   final String name;
   final Map<String, dynamic> arguments;
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    'arguments': _mutableObject(arguments),
+  };
+
+  factory ToolCall.fromJson(Map<String, dynamic> json) {
+    final arguments = json['arguments'];
+    if (arguments is! Map)
+      throw ToolFormatException('Tool call arguments must be an object.');
+    final id = json['id'];
+    final name = json['name'];
+    if (id is! String || name is! String)
+      throw ToolFormatException('Tool call ID and name must be strings.');
+    return ToolCall(
+      id: id,
+      name: name,
+      arguments: Map<String, dynamic>.from(arguments),
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is ToolCall &&
+      id == other.id &&
+      name == other.name &&
+      _jsonEquals(arguments, other.arguments);
+
+  @override
+  int get hashCode => Object.hash(id, name, _jsonHash(arguments));
+}
+
+/// A result returned to the model for one [ToolCall].
+class ToolResult {
+  ToolResult({
+    required String toolCallId,
+    required this.content,
+    this.isError = false,
+    Map<String, dynamic>? metadata,
+  }) : toolCallId = _nonEmpty(toolCallId, 'Tool result call ID'),
+       metadata = _immutableObject(
+         metadata ?? const {},
+         'Tool result metadata',
+       );
+
+  final String toolCallId;
+  final String content;
+  final bool isError;
+  final Map<String, dynamic> metadata;
+
+  Map<String, dynamic> toJson() => {
+    'toolCallId': toolCallId,
+    'content': content,
+    'isError': isError,
+    if (metadata.isNotEmpty) 'metadata': _mutableObject(metadata),
+  };
+
+  factory ToolResult.fromJson(Map<String, dynamic> json) {
+    final id = json['toolCallId'];
+    final content = json['content'];
+    final metadata = json['metadata'];
+    if (id is! String ||
+        content is! String ||
+        (metadata != null && metadata is! Map))
+      throw ToolFormatException('Malformed tool result.');
+    return ToolResult(
+      toolCallId: id,
+      content: content,
+      isError: json['isError'] == true,
+      metadata: metadata == null
+          ? const {}
+          : Map<String, dynamic>.from(metadata),
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is ToolResult &&
+      toolCallId == other.toolCallId &&
+      content == other.content &&
+      isError == other.isError &&
+      _jsonEquals(metadata, other.metadata);
+
+  @override
+  int get hashCode =>
+      Object.hash(toolCallId, content, isError, _jsonHash(metadata));
 }
 
 /// A normalized non-streaming model turn.
 class ToolTurn {
-  const ToolTurn({this.text = '', this.toolCalls = const [], this.stopReason});
+  ToolTurn({
+    String text = '',
+    List<ToolCall> toolCalls = const [],
+    this.stopReason,
+  }) : text = text,
+       toolCalls = List.unmodifiable(List<ToolCall>.from(toolCalls));
 
   final String text;
   final List<ToolCall> toolCalls;
   final String? stopReason;
 
   bool get requiresToolResults => toolCalls.isNotEmpty;
+
+  Map<String, dynamic> toJson() => {
+    'text': text,
+    'toolCalls': toolCalls.map((call) => call.toJson()).toList(),
+    if (stopReason != null) 'stopReason': stopReason,
+  };
+
+  factory ToolTurn.fromJson(Map<String, dynamic> json) {
+    final calls = json['toolCalls'] ?? const [];
+    if ((json['text'] != null && json['text'] is! String) ||
+        calls is! List ||
+        (json['stopReason'] != null && json['stopReason'] is! String))
+      throw ToolFormatException('Malformed tool turn.');
+    return ToolTurn(
+      text: json['text'] as String? ?? '',
+      toolCalls: calls.map((value) {
+        if (value is! Map)
+          throw ToolFormatException('Tool turn calls must be objects.');
+        return ToolCall.fromJson(Map<String, dynamic>.from(value));
+      }).toList(),
+      stopReason: json['stopReason'] as String?,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is ToolTurn &&
+      text == other.text &&
+      stopReason == other.stopReason &&
+      _jsonEquals(toolCalls, other.toolCalls);
+
+  @override
+  int get hashCode => Object.hash(text, stopReason, Object.hashAll(toolCalls));
+}
+
+String _nonEmpty(String value, String label) {
+  if (value.trim().isEmpty)
+    throw ToolFormatException('$label must not be empty.');
+  return value;
+}
+
+Map<String, dynamic> _immutableObject(
+  Map<dynamic, dynamic> value,
+  String label,
+) {
+  final result = <String, dynamic>{};
+  value.forEach((key, entry) {
+    if (key is! String)
+      throw ToolFormatException('$label keys must be strings.');
+    result[key] = _immutableJson(entry, label);
+  });
+  return UnmodifiableMapView(result);
+}
+
+dynamic _immutableJson(dynamic value, String label) {
+  if (value is Map) return _immutableObject(value, label);
+  if (value is List)
+    return List.unmodifiable(
+      value.map((entry) => _immutableJson(entry, label)),
+    );
+  if (value == null || value is String || value is num || value is bool)
+    return value;
+  throw ToolFormatException('$label must contain JSON-compatible values.');
+}
+
+Map<String, dynamic> _mutableObject(Map<String, dynamic> value) =>
+    Map<String, dynamic>.fromEntries(
+      value.entries.map(
+        (entry) => MapEntry(entry.key, _mutableJson(entry.value)),
+      ),
+    );
+
+dynamic _mutableJson(dynamic value) {
+  if (value is Map)
+    return Map<String, dynamic>.fromEntries(
+      value.entries.map(
+        (entry) => MapEntry(entry.key.toString(), _mutableJson(entry.value)),
+      ),
+    );
+  if (value is List) return value.map(_mutableJson).toList();
+  return value;
+}
+
+bool _jsonEquals(dynamic a, dynamic b) {
+  if (a is Map && b is Map) {
+    if (a.length != b.length) return false;
+    return a.entries.every(
+      (entry) =>
+          b.containsKey(entry.key) && _jsonEquals(entry.value, b[entry.key]),
+    );
+  }
+  if (a is List && b is List) {
+    if (a.length != b.length) return false;
+    for (var index = 0; index < a.length; index++) {
+      if (!_jsonEquals(a[index], b[index])) return false;
+    }
+    return true;
+  }
+  return a == b;
+}
+
+int _jsonHash(dynamic value) {
+  if (value is Map)
+    return Object.hashAllUnordered(
+      value.entries.map(
+        (entry) => Object.hash(entry.key, _jsonHash(entry.value)),
+      ),
+    );
+  if (value is List) return Object.hashAll(value.map(_jsonHash));
+  return value.hashCode;
 }

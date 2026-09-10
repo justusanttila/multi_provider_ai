@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import '../../models/chat_message.dart';
 import '../../models/tool_calling.dart';
 
@@ -26,7 +28,7 @@ class RequestBuilder {
                   'type': 'function',
                   'function': {
                     'name': call.name,
-                    'arguments': call.arguments,
+                    'arguments': jsonEncode(call.arguments),
                   },
                 },
             ],
@@ -67,6 +69,16 @@ class RequestBuilder {
         },
       },
   ];
+
+  static dynamic buildToolChoice(ToolChoice choice) => switch (choice) {
+    ToolChoiceAuto() => 'auto',
+    ToolChoiceNone() => 'none',
+    ToolChoiceRequired() => 'required',
+    ToolChoiceNamed(:final name) => {
+      'type': 'function',
+      'function': {'name': name},
+    },
+  };
 
   /// Build payload with streaming options (for Grok)
   static Map<String, dynamic> buildChatPayloadWithStreamOptions({

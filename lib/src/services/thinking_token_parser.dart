@@ -100,7 +100,10 @@ class ThinkingTokenParser {
   ThinkingTokenParser(this.config);
 
   /// Parse content and yield appropriate chunks based on the configured format
-  Stream<StreamingChunk> parse(String content, StringBuffer outputBuffer) async* {
+  Stream<StreamingChunk> parse(
+    String content,
+    StringBuffer outputBuffer,
+  ) async* {
     switch (config.format) {
       case ThinkingTokenFormat.xmlThinkTags:
       case ThinkingTokenFormat.xmlThinkingTags:
@@ -193,7 +196,10 @@ class ThinkingTokenParser {
   ///
   /// Tags that straddle two consecutive SSE chunks are handled by keeping the
   /// last ([_tagTailLength]) bytes of the accumulated buffer across calls.
-  Stream<StreamingChunk> _parseXmlTags(String content, StringBuffer outputBuffer) async* {
+  Stream<StreamingChunk> _parseXmlTags(
+    String content,
+    StringBuffer outputBuffer,
+  ) async* {
     // Add new content to pending buffer
     _pendingContent.write(content);
     final fullContent = _pendingContent.toString();
@@ -203,7 +209,10 @@ class ThinkingTokenParser {
     while (processedIndex < fullContent.length) {
       if (!_isInThinkingMode) {
         // Looking for start of thinking block
-        final (startIndex, startTagLength) = _findStartTag(fullContent, processedIndex);
+        final (startIndex, startTagLength) = _findStartTag(
+          fullContent,
+          processedIndex,
+        );
 
         // Also look for an orphaned end-tag (thinking content without the
         // corresponding start token).
@@ -222,7 +231,9 @@ class ThinkingTokenParser {
 
           if (safeLength > 0) {
             final textToEmit = fullContent.substring(
-                processedIndex, processedIndex + safeLength);
+              processedIndex,
+              processedIndex + safeLength,
+            );
             outputBuffer.write(textToEmit);
             yield StreamingChunk.text(textToEmit);
             processedIndex += safeLength;
@@ -237,14 +248,17 @@ class ThinkingTokenParser {
         }
 
         // Determine which tag comes first.
-        final orphanFirst = orphanEndIndex != -1 &&
+        final orphanFirst =
+            orphanEndIndex != -1 &&
             (startIndex == -1 || orphanEndIndex < startIndex);
 
         if (orphanFirst) {
           // Orphaned end-tag: treat content before it as thinking (the model
           // emitted its reasoning without the opening start token).
-          final orphanedContent =
-              fullContent.substring(processedIndex, orphanEndIndex);
+          final orphanedContent = fullContent.substring(
+            processedIndex,
+            orphanEndIndex,
+          );
           if (orphanedContent.isNotEmpty) {
             yield StreamingChunk.thinking(orphanedContent);
           }
@@ -256,8 +270,10 @@ class ThinkingTokenParser {
           // Normal start-tag found first.
           // Yield text before thinking block.
           if (startIndex > processedIndex) {
-            final textBefore =
-                fullContent.substring(processedIndex, startIndex);
+            final textBefore = fullContent.substring(
+              processedIndex,
+              startIndex,
+            );
             if (textBefore.isNotEmpty) {
               outputBuffer.write(textBefore);
               yield StreamingChunk.text(textBefore);
@@ -296,8 +312,7 @@ class ThinkingTokenParser {
         }
 
         // Yield thinking content up to the end-tag
-        final thinkingContent =
-            fullContent.substring(processedIndex, endIndex);
+        final thinkingContent = fullContent.substring(processedIndex, endIndex);
         if (thinkingContent.isNotEmpty) {
           yield StreamingChunk.thinking(thinkingContent);
         }
@@ -319,19 +334,24 @@ class ThinkingTokenParser {
         sampleContent.contains('<channel|>')) {
       return ThinkingTokenFormat.gemma4ChannelTags;
     }
-    if (sampleContent.contains('<think>\n') || sampleContent.contains('\n</think>\n')) {
+    if (sampleContent.contains('<think>\n') ||
+        sampleContent.contains('\n</think>\n')) {
       return ThinkingTokenFormat.mistralTags;
     }
-    if (sampleContent.contains('<think>') || sampleContent.contains('</think>')) {
+    if (sampleContent.contains('<think>') ||
+        sampleContent.contains('</think>')) {
       return ThinkingTokenFormat.xmlThinkTags;
     }
-    if (sampleContent.contains('<thinking>') || sampleContent.contains('</thinking>')) {
+    if (sampleContent.contains('<thinking>') ||
+        sampleContent.contains('</thinking>')) {
       return ThinkingTokenFormat.xmlThinkingTags;
     }
-    if (sampleContent.contains('<reasoning>') || sampleContent.contains('</reasoning>')) {
+    if (sampleContent.contains('<reasoning>') ||
+        sampleContent.contains('</reasoning>')) {
       return ThinkingTokenFormat.xmlReasoningTags;
     }
-    if (sampleContent.contains('<thought>') || sampleContent.contains('</thought>')) {
+    if (sampleContent.contains('<thought>') ||
+        sampleContent.contains('</thought>')) {
       return ThinkingTokenFormat.xmlThoughtTags;
     }
     return ThinkingTokenFormat.none;

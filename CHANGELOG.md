@@ -2,6 +2,15 @@
 
 All notable changes to this package will be documented in this file.
 
+## Unreleased
+
+- Hardened non-streaming tool calling with immutable, persistable tool models
+  and lossless `ChatMessage` tool history.
+- Added strict OpenAI-compatible and Anthropic continuation codecs.
+- Added verified tool capability reporting, JSON Schema argument validation,
+  typed failures, and a bounded approval-aware `ToolCoordinator`.
+- Kept the existing `AiService` method signatures source-compatible.
+
 ## 0.1.0
 
 - Initial public release.

@@ -116,6 +116,59 @@ The package can parse and separate model thinking blocks into `ChunkType.thinkin
 
 The `openaicompatible` backend auto-detects supported formats at runtime.
 
+## Tool calling
+
+Tool calls are available as a non-streaming, provider-neutral API. The package
+validates transport shape and JSON Schema arguments; applications must still
+perform semantic checks against their own state before a mutation.
+
+```dart
+final tools = [
+  RegisteredTool(
+    definition: ToolDefinition(
+      name: 'get_weather',
+      description: 'Returns the weather for a city.',
+      inputSchema: {
+        'type': 'object',
+        'required': ['city'],
+        'properties': {'city': {'type': 'string'}},
+        'additionalProperties': false,
+      },
+    ),
+    handler: (call, {cancelToken}) async => ToolResult(
+      toolCallId: call.id,
+      content: '{"forecast":"sunny"}',
+    ),
+  ),
+];
+
+final outcome = await ToolCoordinator(
+  service: service,
+  tools: tools,
+).run(context, model: 'gpt-4.1-mini');
+```
+
+Use `ToolExecutionPolicy.requiresApproval` for every mutating tool. `run()`
+then returns a paused outcome without running the handler; pass the explicitly
+approved IDs to `resume()` to continue. Tool results are textual at the
+provider boundary, so encode structured results as JSON yourself.
+
+Handlers receive a cooperative `CancelToken` and should be idempotent. A
+timed-out approval-required handler is treated as an uncertain mutation: the
+coordinator pauses and never retries it. Reconcile the operation in the
+application, then continue with its confirmed `ToolResult` through
+`resume(reconciledResults: ...)`.
+
+| Capability | Verified adapters |
+|---|---|
+| Non-streaming calls, parallel calls, named/required selection, continuation | OpenAI-compatible adapters |
+| Non-streaming calls, parallel calls, continuation | Anthropic |
+| Streaming tool-call deltas | Not yet supported |
+| Gemini, Bedrock, Replicate native tool protocols | Not advertised |
+
+Inspect `service.toolCapabilities` before enabling optional features. The
+legacy `supportsTools` getter remains available for existing integrations.
+
 ## License
 
 MIT. See `LICENSE`.

@@ -1,0 +1,764 @@
+import 'dart:async';
+
+import 'package:dio/dio.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:multi_provider_ai/multi_provider_ai.dart';
+
+class _ScriptedService implements AiService, ToolCapabilitiesProvider {
+  _ScriptedService(this.turns);
+
+  final List<ToolTurn> turns;
+  final List<List<ChatMessage>> requests = [];
+
+  @override
+  ToolCapabilities get toolCapabilities => ToolCapabilities.openAiCompatible;
+
+  @override
+  bool get supportsTools => true;
+
+  @override
+  Future<List<String>> fetchModels() async => const [];
+
+  @override
+  Future<String> generateText(
+    AIContextResult context, {
+    required String model,
+    CancelToken? cancelToken,
+    String type = 'unknown',
+  }) async => '';
+
+  @override
+  Stream<StreamingChunk> generateTextStream(
+    AIContextResult context, {
+    required String model,
+    double temperature = .6,
+    int maxTokens = 4096,
+    int maxContext = 32768,
+    CancelToken? cancelToken,
+    String type = 'unknown',
+  }) => const Stream.empty();
+
+  @override
+  Future<ToolTurn> generateToolTurn(
+    AIContextResult context, {
+    required String model,
+    required List<ToolDefinition> tools,
+    CancelToken? cancelToken,
+    String type = 'unknown',
+  }) async {
+    requests.add(List<ChatMessage>.from((context as MessagesContext).messages));
+    return turns.removeAt(0);
+  }
+}
+
+void main() {
+  final schema = <String, dynamic>{
+    'type': 'object',
+    'required': ['city'],
+    'properties': {
+      'city': {'type': 'string'},
+      'options': {
+        'type': 'array',
+        'items': {'type': 'string'},
+      },
+    },
+    'additionalProperties': false,
+  };
+
+  ToolDefinition definition() => ToolDefinition(
+    name: 'weather',
+    description: 'Gets weather',
+    inputSchema: schema,
+  );
+
+  test('tool values round-trip and defend nested input maps', () {
+    final input = <String, dynamic>{
+      'city': 'Helsinki',
+      'options': <dynamic>['brief'],
+    };
+    final call = ToolCall(id: 'call-1', name: 'weather', arguments: input);
+    input['city'] = 'Oslo';
+    (input['options'] as List).add('detailed');
+    expect(call.arguments, {
+      'city': 'Helsinki',
+      'options': ['brief'],
+    });
+    expect(ToolCall.fromJson(call.toJson()), call);
+    expect(ToolDefinition.fromJson(definition().toJson()), definition());
+    expect(
+      ToolResult.fromJson(
+        ToolResult(toolCallId: 'call-1', content: '{"ok":true}').toJson(),
+      ).toolCallId,
+      'call-1',
+    );
+    expect(
+      ToolTurn.fromJson(
+        ToolTurn(
+          text: 'Working',
+          toolCalls: [call],
+          stopReason: 'tool_calls',
+        ).toJson(),
+      ).toolCalls,
+      [call],
+    );
+  });
+
+  test('chat messages preserve tool calls and legacy payloads still load', () {
+    final message = ChatMessage(
+      content: 'I will look that up.',
+      role: MessageRole.assistant,
+      toolCalls: [
+        ToolCall(
+          id: 'call-1',
+          name: 'weather',
+          arguments: {'city': 'Helsinki'},
+        ),
+      ],
+      timestamp: DateTime.utc(2026),
+    );
+    final restored = ChatMessage.fromJson(message.toJson());
+    expect(restored.toolCalls.single.arguments, {'city': 'Helsinki'});
+    final legacy = ChatMessage.fromJson({
+      'id': 1,
+      'content': 'old',
+      'role': 'user',
+      'timestamp': DateTime.utc(2025).toIso8601String(),
+    });
+    expect(legacy.toolCalls, isEmpty);
+  });
+
+  test(
+    'OpenAI codec serializes historical arguments as JSON and parses strictly',
+    () {
+      final service = OpenAIService(apiKey: 'test');
+      final payload = service.buildToolRequestPayload(
+        model: 'test',
+        tools: [definition()],
+        messages: [
+          ChatMessage(
+            content: '',
+            role: MessageRole.assistant,
+            toolCalls: [
+              ToolCall(
+                id: 'call-1',
+                name: 'weather',
+                arguments: {'city': 'Helsinki'},
+              ),
+            ],
+          ),
+          ChatMessage.toolResult(toolCallId: 'call-1', content: '{"temp":15}'),
+        ],
+        toolChoice: const ToolChoice.named('weather'),
+      );
+      final assistant = (payload['messages'] as List)[0] as Map;
+      expect(
+        (assistant['tool_calls'] as List).single['function']['arguments'],
+        '{"city":"Helsinki"}',
+      );
+      expect((payload['messages'] as List)[1]['tool_call_id'], 'call-1');
+      expect(payload['tool_choice'], {
+        'type': 'function',
+        'function': {'name': 'weather'},
+      });
+      expect(
+        () => service.parseToolTurn({
+          'choices': [
+            {
+              'message': {
+                'tool_calls': [
+                  {
+                    'id': 'x',
+                    'function': {'name': 'weather', 'arguments': '{bad'},
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        throwsA(isA<MalformedToolArgumentsFailure>()),
+      );
+    },
+  );
+
+  test('Anthropic codec preserves native tool-use and tool-result blocks', () {
+    final service = AnthropicService(apiKey: 'test');
+    final payload = service.buildToolRequestPayload(
+      model: 'claude-test',
+      tools: [definition()],
+      messages: [
+        ChatMessage(content: 'System', role: MessageRole.system),
+        ChatMessage(
+          content: '',
+          role: MessageRole.assistant,
+          toolCalls: [
+            ToolCall(
+              id: 'tool-1',
+              name: 'weather',
+              arguments: {'city': 'Helsinki'},
+            ),
+          ],
+        ),
+        ChatMessage.toolResult(
+          toolCallId: 'tool-1',
+          content: '15 C',
+          isError: true,
+        ),
+      ],
+    );
+    expect(payload['system'], 'System');
+    final messages = payload['messages'] as List;
+    expect(messages[0]['content'].single, {
+      'type': 'tool_use',
+      'id': 'tool-1',
+      'name': 'weather',
+      'input': {'city': 'Helsinki'},
+    });
+    expect(messages[1]['content'].single, {
+      'type': 'tool_result',
+      'tool_use_id': 'tool-1',
+      'content': '15 C',
+      'is_error': true,
+    });
+  });
+
+  test(
+    'coordinator validates calls, pauses mutating tools, and resumes only approved calls',
+    () async {
+      final service = _ScriptedService([
+        ToolTurn(
+          toolCalls: [
+            ToolCall(
+              id: 'call-1',
+              name: 'weather',
+              arguments: {'city': 'Helsinki'},
+            ),
+          ],
+        ),
+        ToolTurn(text: 'It is 15 C.', stopReason: 'stop'),
+      ]);
+      var executions = 0;
+      final coordinator = ToolCoordinator(
+        service: service,
+        tools: [
+          RegisteredTool(
+            definition: definition(),
+            policy: ToolExecutionPolicy.requiresApproval,
+            handler: (call, {cancelToken}) async {
+              executions++;
+              return ToolResult(toolCallId: call.id, content: '15 C');
+            },
+          ),
+        ],
+      );
+      final paused = await coordinator.run(
+        MessagesContext([
+          ChatMessage(content: 'Weather?', role: MessageRole.user),
+        ]),
+        model: 'test',
+      );
+      expect(paused.isPaused, isTrue);
+      expect(executions, 0);
+      final done = await coordinator.resume(
+        paused,
+        model: 'test',
+        approvedCallIds: {'call-1'},
+      );
+      expect(executions, 1);
+      expect(done.finalText, 'It is 15 C.');
+      expect(service.requests[1].last.toolCallId, 'call-1');
+    },
+  );
+
+  test(
+    'coordinator returns schema failures without invoking a handler',
+    () async {
+      final service = _ScriptedService([
+        ToolTurn(
+          toolCalls: [
+            ToolCall(
+              id: 'call-1',
+              name: 'weather',
+              arguments: {'unexpected': true},
+            ),
+          ],
+        ),
+        ToolTurn(text: 'okay'),
+      ]);
+      var executions = 0;
+      final coordinator = ToolCoordinator(
+        service: service,
+        tools: [
+          RegisteredTool(
+            definition: definition(),
+            handler: (call, {cancelToken}) async {
+              executions++;
+              return ToolResult(toolCallId: call.id, content: 'never');
+            },
+          ),
+        ],
+      );
+      final outcome = await coordinator.run(
+        MessagesContext([
+          ChatMessage(content: 'Weather?', role: MessageRole.user),
+        ]),
+        model: 'test',
+      );
+      expect(executions, 0);
+      expect(outcome.finalText, 'okay');
+      expect(service.requests[1].last.toolResultIsError, isTrue);
+    },
+  );
+
+  test(
+    'mixed automatic and approval calls persist and return ordered results',
+    () async {
+      final service = _ScriptedService([
+        ToolTurn(
+          toolCalls: [
+            ToolCall(
+              id: 'read',
+              name: 'read_scene',
+              arguments: {'city': 'Helsinki'},
+            ),
+            ToolCall(
+              id: 'write',
+              name: 'write_scene',
+              arguments: {'city': 'Helsinki'},
+            ),
+          ],
+        ),
+        ToolTurn(text: 'Done.'),
+      ]);
+      final executed = <String>[];
+      ToolDefinition tool(String name) =>
+          ToolDefinition(name: name, description: name, inputSchema: schema);
+      final coordinator = ToolCoordinator(
+        service: service,
+        tools: [
+          RegisteredTool(
+            definition: tool('read_scene'),
+            handler: (call, {cancelToken}) async {
+              executed.add(call.id);
+              return ToolResult(toolCallId: call.id, content: 'read result');
+            },
+          ),
+          RegisteredTool(
+            definition: tool('write_scene'),
+            policy: ToolExecutionPolicy.requiresApproval,
+            handler: (call, {cancelToken}) async {
+              executed.add(call.id);
+              return ToolResult(toolCallId: call.id, content: 'write result');
+            },
+          ),
+        ],
+      );
+      final paused = await coordinator.run(
+        MessagesContext([ChatMessage(content: 'Update it', role: 'user')]),
+        model: 'test',
+      );
+      expect(executed, ['read']);
+      expect(paused.pendingCalls.map((item) => item.call.id), [
+        'read',
+        'write',
+      ]);
+      final restored = ToolRunOutcome.fromJson(paused.toJson());
+      final done = await coordinator.resume(
+        restored,
+        model: 'test',
+        approvedCallIds: const {},
+      );
+      expect(executed, ['read']);
+      expect(done.finalText, 'Done.');
+      final results = service.requests[1]
+          .where((message) => message.role == 'tool')
+          .toList();
+      expect(results.map((message) => message.toolCallId), ['read', 'write']);
+      expect(results.last.toolResultIsError, isTrue);
+    },
+  );
+
+  test(
+    'timed-out approved mutation requires reconciliation and is never retried',
+    () async {
+      final service = _ScriptedService([
+        ToolTurn(
+          toolCalls: [
+            ToolCall(
+              id: 'write',
+              name: 'write_scene',
+              arguments: {'city': 'Helsinki'},
+            ),
+          ],
+        ),
+        ToolTurn(text: 'Reconciled.'),
+      ]);
+      final completion = Completer<ToolResult>();
+      var executions = 0;
+      final coordinator = ToolCoordinator(
+        service: service,
+        options: const ToolRunOptions(
+          handlerTimeout: Duration(milliseconds: 1),
+        ),
+        tools: [
+          RegisteredTool(
+            definition: ToolDefinition(
+              name: 'write_scene',
+              description: 'write',
+              inputSchema: schema,
+            ),
+            policy: ToolExecutionPolicy.requiresApproval,
+            handler: (call, {cancelToken}) {
+              executions++;
+              return completion.future;
+            },
+          ),
+        ],
+      );
+      final paused = await coordinator.run(
+        MessagesContext([ChatMessage(content: 'Update it', role: 'user')]),
+        model: 'test',
+      );
+      final uncertain = await coordinator.resume(
+        paused,
+        model: 'test',
+        approvedCallIds: {'write'},
+      );
+      expect(uncertain.requiresReconciliation, isTrue);
+      expect(executions, 1);
+      final stillPaused = await coordinator.resume(
+        uncertain,
+        model: 'test',
+        approvedCallIds: {'write'},
+      );
+      expect(stillPaused.requiresReconciliation, isTrue);
+      expect(executions, 1);
+      completion.complete(ToolResult(toolCallId: 'write', content: 'late'));
+      final done = await coordinator.resume(
+        uncertain,
+        model: 'test',
+        approvedCallIds: const {},
+        reconciledResults: {
+          'write': ToolResult(toolCallId: 'write', content: 'confirmed'),
+        },
+      );
+      expect(done.finalText, 'Reconciled.');
+      expect(executions, 1);
+    },
+  );
+
+  test('call budget is scoped to a run, not supplied history', () async {
+    final service = _ScriptedService([
+      ToolTurn(
+        toolCalls: [
+          ToolCall(id: 'new', name: 'weather', arguments: {'city': 'Helsinki'}),
+        ],
+      ),
+      ToolTurn(text: 'Fresh result'),
+    ]);
+    final coordinator = ToolCoordinator(
+      service: service,
+      options: const ToolRunOptions(maxTotalCalls: 1),
+      tools: [
+        RegisteredTool(
+          definition: definition(),
+          handler: (call, {cancelToken}) async =>
+              ToolResult(toolCallId: call.id, content: 'fresh'),
+        ),
+      ],
+    );
+    final history = [
+      ChatMessage(
+        content: '',
+        role: 'assistant',
+        toolCalls: [
+          ToolCall(id: 'old', name: 'weather', arguments: {'city': 'Helsinki'}),
+        ],
+      ),
+      ChatMessage.toolResult(toolCallId: 'old', content: 'old result'),
+      ChatMessage(content: 'Try again', role: 'user'),
+    ];
+    final outcome = await coordinator.run(
+      MessagesContext(history),
+      model: 'test',
+    );
+    expect(outcome.finalText, 'Fresh result');
+    expect(outcome.callsUsed, 1);
+  });
+
+  test('assistant-text events include renderable text and turn data', () async {
+    final service = _ScriptedService([
+      ToolTurn(text: 'Hello', stopReason: 'stop'),
+    ]);
+    final events = <ToolRunEvent>[];
+    final outcome = await ToolCoordinator(service: service, tools: const [])
+        .run(
+          MessagesContext([ChatMessage(content: 'Hi', role: 'user')]),
+          model: 'test',
+          onEvent: events.add,
+        );
+    final event = events.singleWhere(
+      (value) => value.type == ToolRunEventType.assistantText,
+    );
+    expect(event.text, 'Hello');
+    expect(event.turn, ToolTurn(text: 'Hello', stopReason: 'stop'));
+    expect(outcome.finalText, 'Hello');
+  });
+
+  test('value-object hashing is independent of JSON map insertion order', () {
+    final first = ToolCall(
+      id: '1',
+      name: 'tool',
+      arguments: {
+        'a': 1,
+        'b': {'c': true},
+      },
+    );
+    final second = ToolCall(
+      id: '1',
+      name: 'tool',
+      arguments: {
+        'b': {'c': true},
+        'a': 1,
+      },
+    );
+    expect(first, second);
+    expect(first.hashCode, second.hashCode);
+  });
+
+  test(
+    'legacy supportsTools services expose only conservative capabilities',
+    () {
+      final capabilities = MockAiService().toolCapabilities;
+      expect(capabilities.nonStreamingToolCalls, isTrue);
+      expect(capabilities.toolResultContinuation, isFalse);
+      expect(capabilities.parallelToolCalls, isFalse);
+      expect(capabilities.forcedToolChoice, isFalse);
+    },
+  );
+
+  test(
+    'cancellation stops a request before dispatch and stops a cooperative handler',
+    () async {
+      final requestService = _ScriptedService([ToolTurn(text: 'never')]);
+      final cancelled = CancelToken()..cancel('test');
+      final requestOutcome =
+          await ToolCoordinator(service: requestService, tools: const []).run(
+            MessagesContext([ChatMessage(content: 'Hi', role: 'user')]),
+            model: 'test',
+            cancelToken: cancelled,
+          );
+      expect(requestOutcome.cancelled, isTrue);
+      expect(requestService.requests, isEmpty);
+
+      final handlerService = _ScriptedService([
+        ToolTurn(
+          toolCalls: [
+            ToolCall(
+              id: 'cancel',
+              name: 'weather',
+              arguments: {'city': 'Helsinki'},
+            ),
+          ],
+        ),
+      ]);
+      final handlerToken = CancelToken();
+      final handlerOutcome =
+          await ToolCoordinator(
+            service: handlerService,
+            tools: [
+              RegisteredTool(
+                definition: definition(),
+                handler: (call, {cancelToken}) async {
+                  cancelToken!.cancel('handler cancelled');
+                  throw StateError('cancelled cooperatively');
+                },
+              ),
+            ],
+          ).run(
+            MessagesContext([ChatMessage(content: 'Hi', role: 'user')]),
+            model: 'test',
+            cancelToken: handlerToken,
+          );
+      expect(handlerOutcome.cancelled, isTrue);
+    },
+  );
+
+  test('handler failures and configured call limits are recoverable', () async {
+    final handlerService = _ScriptedService([
+      ToolTurn(
+        toolCalls: [
+          ToolCall(
+            id: 'fail',
+            name: 'weather',
+            arguments: {'city': 'Helsinki'},
+          ),
+        ],
+      ),
+      ToolTurn(text: 'Model saw the error'),
+    ]);
+    final recovered =
+        await ToolCoordinator(
+          service: handlerService,
+          tools: [
+            RegisteredTool(
+              definition: definition(),
+              handler: (call, {cancelToken}) async => throw StateError('boom'),
+            ),
+          ],
+        ).run(
+          MessagesContext([ChatMessage(content: 'Hi', role: 'user')]),
+          model: 'test',
+        );
+    expect(recovered.finalText, 'Model saw the error');
+    expect(handlerService.requests[1].last.toolResultIsError, isTrue);
+
+    final limitService = _ScriptedService([
+      ToolTurn(
+        toolCalls: [
+          ToolCall(id: 'one', name: 'weather', arguments: {'city': 'Helsinki'}),
+          ToolCall(id: 'two', name: 'weather', arguments: {'city': 'Helsinki'}),
+        ],
+      ),
+    ]);
+    final limited =
+        await ToolCoordinator(
+          service: limitService,
+          options: const ToolRunOptions(maxCallsPerTurn: 1),
+          tools: [
+            RegisteredTool(
+              definition: definition(),
+              handler: (call, {cancelToken}) async =>
+                  ToolResult(toolCallId: call.id, content: 'unused'),
+            ),
+          ],
+        ).run(
+          MessagesContext([ChatMessage(content: 'Hi', role: 'user')]),
+          model: 'test',
+        );
+    expect(limited.failure, isA<ToolLimitExceededFailure>());
+  });
+
+  test(
+    'cancelled multi-mutation batches preserve completed and uncertain states',
+    () async {
+      final service = _ScriptedService([
+        ToolTurn(
+          toolCalls: [
+            ToolCall(
+              id: 'one',
+              name: 'write_scene',
+              arguments: {'city': 'Helsinki'},
+            ),
+            ToolCall(
+              id: 'two',
+              name: 'write_scene',
+              arguments: {'city': 'Helsinki'},
+            ),
+          ],
+        ),
+        ToolTurn(text: 'Reconciled'),
+      ]);
+      final token = CancelToken();
+      final coordinator = ToolCoordinator(
+        service: service,
+        options: const ToolRunOptions(parallelExecution: false),
+        tools: [
+          RegisteredTool(
+            definition: ToolDefinition(
+              name: 'write_scene',
+              description: 'write',
+              inputSchema: schema,
+            ),
+            policy: ToolExecutionPolicy.requiresApproval,
+            handler: (call, {cancelToken}) async {
+              if (call.id == 'two') cancelToken!.cancel('after first mutation');
+              return ToolResult(toolCallId: call.id, content: call.id);
+            },
+          ),
+        ],
+      );
+      final paused = await coordinator.run(
+        MessagesContext([ChatMessage(content: 'Update', role: 'user')]),
+        model: 'test',
+        cancelToken: token,
+      );
+      final cancelled = await coordinator.resume(
+        paused,
+        model: 'test',
+        approvedCallIds: {'one', 'two'},
+        cancelToken: token,
+      );
+      expect(cancelled.cancelled, isTrue);
+      expect(cancelled.pendingCalls.map((item) => item.state), [
+        ToolCallExecutionState.completed,
+        ToolCallExecutionState.uncertain,
+      ]);
+      final restored = ToolRunOutcome.fromJson(cancelled.toJson());
+      expect(restored.cancelled, isTrue);
+      final done = await coordinator.resume(
+        restored,
+        model: 'test',
+        approvedCallIds: const {},
+        reconciledResults: {
+          'two': ToolResult(toolCallId: 'two', content: 'confirmed'),
+        },
+      );
+      expect(done.finalText, 'Reconciled');
+    },
+  );
+
+  test(
+    'failure outcomes round-trip and malformed persisted states are rejected',
+    () {
+      final original = ToolRunOutcome(
+        messages: [ChatMessage(content: 'Hi', role: 'user')],
+        failure: const ToolHandlerFailure(
+          'safe failure',
+          context: {'tool': 'write_scene'},
+        ),
+        rounds: 2,
+        callsUsed: 3,
+      );
+      final restored = ToolRunOutcome.fromJson(original.toJson());
+      expect(restored.failure, isA<ToolHandlerFailure>());
+      expect(restored.failure!.message, 'safe failure');
+      expect(restored.failure!.context, {'tool': 'write_scene'});
+      expect(
+        () => ToolRunOutcome.fromJson({
+          'messages': [],
+          'pendingCalls': [
+            {
+              'call': ToolCall(
+                id: 'x',
+                name: 'weather',
+                arguments: {'city': 'Helsinki'},
+              ).toJson(),
+              'state': 'completed',
+            },
+          ],
+        }),
+        throwsA(isA<ToolFormatException>()),
+      );
+    },
+  );
+
+  test('unsupported schema types are rejected during registration', () {
+    expect(
+      () => ToolCoordinator(
+        service: _ScriptedService(const []),
+        tools: [
+          RegisteredTool(
+            definition: ToolDefinition(
+              name: 'bad',
+              description: 'bad',
+              inputSchema: {'type': 'date'},
+            ),
+            handler: (call, {cancelToken}) async =>
+                ToolResult(toolCallId: call.id, content: ''),
+          ),
+        ],
+      ),
+      throwsA(isA<InvalidToolDefinitionFailure>()),
+    );
+  });
+}

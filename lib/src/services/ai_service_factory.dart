@@ -65,10 +65,7 @@ class AiServiceFactory {
           baseUrl: baseUrl ?? config.baseUrl,
         );
       case ApiBackend.grok:
-        return GrokService(
-          apiKey: apiKey,
-          baseUrl: baseUrl ?? config.baseUrl,
-        );
+        return GrokService(apiKey: apiKey, baseUrl: baseUrl ?? config.baseUrl);
       case ApiBackend.venice:
         return VeniceService(
           apiKey: apiKey ?? '',

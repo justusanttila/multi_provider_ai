@@ -315,6 +315,81 @@ Slugger does not need this phase for its first tool-assisted editing flow. It
 can stream ordinary conversational responses and use a non-streaming status
 turn while waiting for structured proposals.
 
+## Post-Implementation Review: Required Remediation
+
+The first implementation pass establishes the intended models, codecs,
+validation layer, capability contract, and coordinator. Before the package is
+considered hardened for Slugger, address the following review findings.
+
+### P1: Coordinator correctness and mutation safety
+
+- [x] Preserve every call in a mixed approval batch. If one assistant turn
+  contains both automatic read-only calls and approval-required calls, every
+  call must eventually receive exactly one matching result. Either execute the
+  automatic calls before pausing or persist the complete batch together with
+  each call's execution state so `resume()` cannot orphan calls.
+- [x] Treat a timed-out mutating handler as having an uncertain outcome.
+  `Future.timeout` does not stop the underlying operation, so the coordinator
+  must not report an ordinary recoverable failure and continue in a way that
+  allows an automatic retry. Stop or pause the run until the application
+  reconciles the operation, and document the cooperative cancellation and
+  idempotency expectations for handlers.
+
+### P2: Run state, events, and value semantics
+
+- [x] Track `maxTotalCalls` per coordinator run rather than counting every tool
+  call in the supplied conversation history. Persist the run-specific counter
+  in paused state so approval resume keeps the same budget without charging
+  calls from earlier runs.
+- [x] Add the assistant text or complete turn to `assistantText` events. An
+  event consumer must be able to render the emitted text without inspecting
+  private coordinator state or diffing message history.
+- [x] Make JSON map hashing consistent with value equality. Map equality is
+  insertion-order independent, so equal `ToolDefinition` and `ToolCall` values
+  must also produce the same hash code when their maps were built in different
+  key orders.
+- [x] Use a conservative compatibility capability for third-party
+  `AiService` implementations that expose only `supportsTools == true`. Do not
+  infer parallel calls, forced tool choice, or continuation unless the service
+  implements `ToolCapabilitiesProvider` and explicitly advertises them.
+
+### Required regression coverage
+
+- [x] Mixed automatic and approval-required calls in the same assistant turn,
+  including approval and rejection paths, with exactly one ordered result per
+  call.
+- [x] A mutating handler that completes after its configured timeout, proving
+  that it is not automatically executed or requested a second time.
+- [x] New runs started from conversations containing historical tool calls,
+  proving that call limits are scoped to the current run.
+- [x] Cancellation during provider requests and during cooperative handlers.
+- [ ] Handler exceptions, timeouts, duplicate IDs, and every configured round,
+  call, argument, nesting, collection, and result-size limit.
+- [x] Persistence and process-style restoration of a paused approval outcome,
+  including run counters and the complete mixed-call execution state.
+- [ ] Shared request/response conformance fixtures for every backend that
+  advertises OpenAI-compatible or Anthropic tool capabilities.
+- [x] Assistant-text event payload behavior and order-independent value-object
+  hashing.
+
+### Review verification snapshot
+
+Current verification snapshot:
+
+- `dart analyze` completed with no issues;
+- all 91 package tests passed;
+- the completed remediation cases above have regression coverage.
+
+### Follow-up review remediation
+
+- [x] Cancellation preserves the complete batch state. Completed calls remain
+  completed; cancellation during an approved mutation marks it uncertain and
+  requires reconciliation before continuation.
+- [x] `ToolRunOutcome` serializes and restores typed failures.
+- [x] Persisted pending-call states are structurally validated before they can
+  reach `resume()`.
+- [x] Unsupported JSON Schema type names are rejected during registration.
+
 ## Phase 7: Documentation and Release Readiness
 
 - Add a README example for one tool turn and one bounded tool loop.
@@ -377,4 +452,3 @@ The hardening work is complete when:
 - a Slugger integration test can propose, preview, approve, apply, and report a
   CRDT edit using stable scene/block IDs;
 - `dart analyze` and the complete package test suite pass with no issues.
-

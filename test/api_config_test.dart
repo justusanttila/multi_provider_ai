@@ -5,15 +5,21 @@ void main() {
   group('ApiBackend', () {
     test('all backends have displayName', () {
       for (final backend in ApiBackend.values) {
-        expect(backend.displayName, isNotEmpty,
-            reason: '${backend.name} should have a displayName');
+        expect(
+          backend.displayName,
+          isNotEmpty,
+          reason: '${backend.name} should have a displayName',
+        );
       }
     });
 
     test('all backends have unique displayNames', () {
       final names = ApiBackend.values.map((b) => b.displayName).toList();
-      expect(names.toSet().length, equals(names.length),
-          reason: 'All backend displayNames should be unique');
+      expect(
+        names.toSet().length,
+        equals(names.length),
+        reason: 'All backend displayNames should be unique',
+      );
     });
   });
 
