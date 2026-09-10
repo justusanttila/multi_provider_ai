@@ -377,7 +377,7 @@ considered hardened for Slugger, address the following review findings.
 Current verification snapshot:
 
 - `dart analyze` completed with no issues;
-- all 91 package tests passed;
+- all 96 package tests passed;
 - the completed remediation cases above have regression coverage.
 
 ### Follow-up review remediation
@@ -389,6 +389,20 @@ Current verification snapshot:
 - [x] Persisted pending-call states are structurally validated before they can
   reach `resume()`.
 - [x] Unsupported JSON Schema type names are rejected during registration.
+- [x] Event-listener failures are isolated from tool execution outcomes.
+- [x] Persisted failure tags use stable explicit identifiers rather than runtime
+  type names.
+- [x] Malformed supported JSON Schema keywords are rejected during registration.
+- [x] Generated Flutter build and test cache artifacts are removed and ignored.
+- [x] Cancellation requested by an execution event observer is rechecked before
+  invoking a mutation handler.
+- [x] JSON Schema `integer` accepts finite integral doubles.
+- [x] Tool payload codecs reject non-finite numbers before serialization.
+- [x] Pre-execution cancellation records a recoverable cancellation result;
+  reconciliation is reserved for mutations that may have started.
+- [x] Schema enums must be non-empty and structurally unique.
+- [x] OpenAI-compatible malformed finish reasons become typed provider failures.
+- [x] All generated `.dart_tool` contents are removed and ignored.
 
 ## Phase 7: Documentation and Release Readiness
 

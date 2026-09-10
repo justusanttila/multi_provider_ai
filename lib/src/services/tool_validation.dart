@@ -169,6 +169,90 @@ class ToolValidator {
         );
       }
     }
+    _validateKeywordShape(schema, path);
+  }
+
+  static void _validateKeywordShape(Map<String, dynamic> schema, String path) {
+    final enumValues = schema['enum'];
+    if (enumValues != null) {
+      if (enumValues is! List || enumValues.isEmpty) {
+        throw InvalidToolDefinitionFailure(
+          'Schema enum must be a non-empty list.',
+          context: {'tool': path},
+        );
+      }
+      for (var index = 0; index < enumValues.length; index++) {
+        if (enumValues
+            .take(index)
+            .any((value) => _jsonValueEquals(value, enumValues[index]))) {
+          throw InvalidToolDefinitionFailure(
+            'Schema enum values must be unique.',
+            context: {'tool': path},
+          );
+        }
+      }
+    }
+    for (final keyword in const ['minimum', 'maximum']) {
+      final value = schema[keyword];
+      if (value != null && value is! num) {
+        throw InvalidToolDefinitionFailure(
+          'Schema $keyword must be a number.',
+          context: {'tool': path},
+        );
+      }
+    }
+    for (final keyword in const [
+      'minItems',
+      'maxItems',
+      'minLength',
+      'maxLength',
+    ]) {
+      final value = schema[keyword];
+      if (value != null && (value is! int || value < 0)) {
+        throw InvalidToolDefinitionFailure(
+          'Schema $keyword must be a non-negative integer.',
+          context: {'tool': path},
+        );
+      }
+    }
+    _validateRange(schema, path, 'minimum', 'maximum');
+    _validateRange(schema, path, 'minItems', 'maxItems');
+    _validateRange(schema, path, 'minLength', 'maxLength');
+  }
+
+  static void _validateRange(
+    Map<String, dynamic> schema,
+    String path,
+    String minimum,
+    String maximum,
+  ) {
+    final min = schema[minimum];
+    final max = schema[maximum];
+    if (min is num && max is num && min > max) {
+      throw InvalidToolDefinitionFailure(
+        'Schema $minimum must not exceed $maximum.',
+        context: {'tool': path},
+      );
+    }
+  }
+
+  static bool _jsonValueEquals(dynamic first, dynamic second) {
+    if (first is Map && second is Map) {
+      if (first.length != second.length) return false;
+      return first.entries.every(
+        (entry) =>
+            second.containsKey(entry.key) &&
+            _jsonValueEquals(entry.value, second[entry.key]),
+      );
+    }
+    if (first is List && second is List) {
+      if (first.length != second.length) return false;
+      for (var index = 0; index < first.length; index++) {
+        if (!_jsonValueEquals(first[index], second[index])) return false;
+      }
+      return true;
+    }
+    return first == second;
   }
 
   static void _validateValueLimits(
@@ -306,7 +390,11 @@ class ToolValidator {
     'array' => value is List,
     'string' => value is String,
     'number' => value is num,
-    'integer' => value is int,
+    'integer' =>
+      value is int ||
+          (value is double &&
+              value.isFinite &&
+              value == value.truncateToDouble()),
     'boolean' => value is bool,
     'null' => value == null,
     _ => false,

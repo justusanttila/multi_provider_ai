@@ -264,6 +264,9 @@ dynamic _immutableJson(dynamic value, String label) {
     return List.unmodifiable(
       value.map((entry) => _immutableJson(entry, label)),
     );
+  if (value is num && !value.isFinite) {
+    throw ToolFormatException('$label must contain finite JSON numbers.');
+  }
   if (value == null || value is String || value is num || value is bool)
     return value;
   throw ToolFormatException('$label must contain JSON-compatible values.');

@@ -76,9 +76,21 @@ class ToolFailureCodec {
   ToolFailureCodec._();
 
   static Map<String, dynamic> toJson(ToolFailure failure) => {
-    'type': failure.runtimeType.toString(),
+    'type': _typeTag(failure),
     'message': failure.message,
     if (failure.context.isNotEmpty) 'context': failure.context,
+  };
+
+  static String _typeTag(ToolFailure failure) => switch (failure) {
+    UnsupportedToolCapabilityFailure() => 'unsupported_tool_capability',
+    InvalidToolDefinitionFailure() => 'invalid_tool_definition',
+    MalformedProviderResponseFailure() => 'malformed_provider_response',
+    MalformedToolArgumentsFailure() => 'malformed_tool_arguments',
+    UnknownToolFailure() => 'unknown_tool',
+    ToolArgumentsSchemaFailure() => 'tool_arguments_schema',
+    ToolHandlerFailure() => 'tool_handler',
+    ToolRunCancelledFailure() => 'tool_run_cancelled',
+    ToolLimitExceededFailure() => 'tool_limit_exceeded',
   };
 
   static ToolFailure fromJson(Map<String, dynamic> json) {
@@ -94,33 +106,24 @@ class ToolFailureCodec {
     }
     final context = Map<String, String>.from(rawContext);
     return switch (type) {
-      'UnsupportedToolCapabilityFailure' => UnsupportedToolCapabilityFailure(
-        message,
-        context: context,
-      ),
-      'InvalidToolDefinitionFailure' => InvalidToolDefinitionFailure(
-        message,
-        context: context,
-      ),
-      'MalformedProviderResponseFailure' => MalformedProviderResponseFailure(
-        message,
-        context: context,
-      ),
-      'MalformedToolArgumentsFailure' => MalformedToolArgumentsFailure(
-        message,
-        context: context,
-      ),
+      'unsupported_tool_capability' || 'UnsupportedToolCapabilityFailure' =>
+        UnsupportedToolCapabilityFailure(message, context: context),
+      'invalid_tool_definition' || 'InvalidToolDefinitionFailure' =>
+        InvalidToolDefinitionFailure(message, context: context),
+      'malformed_provider_response' || 'MalformedProviderResponseFailure' =>
+        MalformedProviderResponseFailure(message, context: context),
+      'malformed_tool_arguments' || 'MalformedToolArgumentsFailure' =>
+        MalformedToolArgumentsFailure(message, context: context),
+      'unknown_tool' ||
       'UnknownToolFailure' => UnknownToolFailure(message, context: context),
-      'ToolArgumentsSchemaFailure' => ToolArgumentsSchemaFailure(
-        message,
-        context: context,
-      ),
+      'tool_arguments_schema' || 'ToolArgumentsSchemaFailure' =>
+        ToolArgumentsSchemaFailure(message, context: context),
+      'tool_handler' ||
       'ToolHandlerFailure' => ToolHandlerFailure(message, context: context),
+      'tool_run_cancelled' ||
       'ToolRunCancelledFailure' => ToolRunCancelledFailure(message),
-      'ToolLimitExceededFailure' => ToolLimitExceededFailure(
-        message,
-        context: context,
-      ),
+      'tool_limit_exceeded' || 'ToolLimitExceededFailure' =>
+        ToolLimitExceededFailure(message, context: context),
       _ => throw FormatException('Unknown tool failure type.'),
     };
   }

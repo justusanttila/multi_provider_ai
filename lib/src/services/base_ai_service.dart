@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
+
 import 'package:dio/dio.dart';
 import 'package:json_repair_flutter/json_repair_flutter.dart';
 import 'package:retry/retry.dart';
+
 import '../utils/token_history_service.dart';
 import '../models/ai_context_result.dart';
 import '../models/chat_message.dart';
@@ -318,10 +320,15 @@ abstract class BaseStreamingAiService extends AiService
       throw const MalformedProviderResponseFailure(
         'Assistant tool response content must be text or null.',
       );
+    final finishReason = choice['finish_reason'];
+    if (finishReason != null && finishReason is! String)
+      throw const MalformedProviderResponseFailure(
+        'Assistant tool response finish reason must be text or null.',
+      );
     return ToolTurn(
       text: content as String? ?? '',
       toolCalls: calls,
-      stopReason: choice['finish_reason'] as String?,
+      stopReason: finishReason as String?,
     );
   }
 

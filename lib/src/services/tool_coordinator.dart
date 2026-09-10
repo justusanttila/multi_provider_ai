@@ -13,8 +13,10 @@ import 'tool_validation.dart';
 
 enum ToolExecutionPolicy { readOnlyAutomatic, requiresApproval, disabled }
 
-typedef ToolCallHandler =
-    Future<ToolResult> Function(ToolCall call, {CancelToken? cancelToken});
+typedef ToolCallHandler = Future<ToolResult> Function(
+  ToolCall call, {
+  CancelToken? cancelToken,
+});
 
 class RegisteredTool {
   const RegisteredTool({
@@ -681,8 +683,11 @@ class ToolCoordinator {
   }) async {
     PendingToolCall cancelledItem(
       PendingToolCall item,
-      RegisteredTool registered,
-    ) => registered.policy == ToolExecutionPolicy.requiresApproval
+      RegisteredTool registered, {
+      required bool executionStarted,
+    }) =>
+        registered.policy == ToolExecutionPolicy.requiresApproval &&
+            executionStarted
         ? item.copyWith(state: ToolCallExecutionState.uncertain)
         : item.copyWith(
             state: ToolCallExecutionState.completed,
@@ -697,18 +702,24 @@ class ToolCoordinator {
       if (item.state != ToolCallExecutionState.ready) return item;
       final registered = _registered(item.call.name)!;
       if (cancelToken?.isCancelled == true)
-        return cancelledItem(item, registered);
+        return cancelledItem(item, registered, executionStarted: false);
       await _emit(
         onEvent,
         ToolRunEvent(ToolRunEventType.executing, call: item.call),
       );
+      // Event observers may cooperatively cancel the run. Check again before
+      // crossing the handler boundary, where an approved mutation may have an
+      // externally visible effect.
+      if (cancelToken?.isCancelled == true) {
+        return cancelledItem(item, registered, executionStarted: false);
+      }
       try {
         var future = registered.handler(item.call, cancelToken: cancelToken);
         if (options.handlerTimeout != null)
           future = future.timeout(options.handlerTimeout!);
         final result = await future;
         if (cancelToken?.isCancelled == true) {
-          return cancelledItem(item, registered);
+          return cancelledItem(item, registered, executionStarted: true);
         }
         final checked = result.toolCallId != item.call.id
             ? ToolResult(
@@ -747,10 +758,10 @@ class ToolCoordinator {
           ),
         );
       } on ToolRunCancelledFailure {
-        return cancelledItem(item, registered);
+        return cancelledItem(item, registered, executionStarted: true);
       } catch (_) {
         if (cancelToken?.isCancelled == true)
-          return cancelledItem(item, registered);
+          return cancelledItem(item, registered, executionStarted: true);
         return item.copyWith(
           state: ToolCallExecutionState.completed,
           result: ToolResult(
@@ -796,7 +807,15 @@ class ToolCoordinator {
     isError: result.isError,
   );
   Future<void> _emit(ToolRunEventListener? listener, ToolRunEvent event) async {
-    if (listener != null) await listener(event);
+    if (listener == null) return;
+    // Observers are not part of the execution transaction. In particular, a
+    // UI listener failing after a successful mutation must not turn that
+    // mutation into a handler error.
+    try {
+      await listener(event);
+    } catch (_) {
+      // Best-effort notifications must never affect tool execution state.
+    }
   }
 
   Future<ToolRunOutcome> _failed(
