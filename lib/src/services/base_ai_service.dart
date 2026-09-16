@@ -241,13 +241,14 @@ abstract class BaseStreamingAiService extends AiService
     ToolChoice toolChoice = const ToolChoice.auto(),
     double temperature = 0.6,
     int maxTokens = 4096,
+    bool stream = false,
   }) {
     final payload = buildRequestPayload(
       messages: messages,
       model: model,
       temperature: temperature,
       maxTokens: maxTokens,
-      stream: false,
+      stream: stream,
     );
     payload['tools'] = RequestBuilder.buildTools(tools);
     payload['tool_choice'] = RequestBuilder.buildToolChoice(toolChoice);
@@ -397,6 +398,196 @@ abstract class BaseStreamingAiService extends AiService
     return parseToolTurn(response.data);
   }
 
+  /// Streams an OpenAI-compatible tool turn. Text is emitted immediately,
+  /// while native tool-call deltas are buffered until their JSON arguments are
+  /// complete and can be validated as one atomic [ToolTurn].
+  Future<ToolTurn> generateToolTurnStreamWithOptions(
+    AIContextResult context, {
+    required String model,
+    required List<ToolDefinition> tools,
+    required FutureOr<void> Function(String text) onText,
+    CancelToken? cancelToken,
+    ToolChoice toolChoice = const ToolChoice.auto(),
+    double temperature = 0.6,
+    int maxTokens = 4096,
+  }) async {
+    if (!toolCapabilities.streamingToolCalls) {
+      throw const UnsupportedToolCapabilityFailure(
+        'This backend does not support streamed tool calls.',
+      );
+    }
+    ToolValidator.validateDefinitions(tools);
+    final messages = switch (context) {
+      MessagesContext(:final messages) => messages,
+    };
+    final response = await retryWithBackoff(
+      () => dio.post(
+        getChatEndpoint(model),
+        data: buildToolRequestPayload(
+          messages: messages,
+          model: model,
+          tools: tools,
+          toolChoice: toolChoice,
+          temperature: temperature,
+          maxTokens: maxTokens,
+          stream: true,
+        ),
+        options: Options(
+          responseType: ResponseType.stream,
+          headers: {'Accept': 'text/event-stream'},
+        ),
+        cancelToken: cancelToken,
+      ),
+    );
+
+    final text = StringBuffer();
+    final calls = <int, _StreamedToolCall>{};
+    String? stopReason;
+    var sawSsePayload = false;
+    var sawDone = false;
+    final bytes = response.data.stream as Stream<List<int>>;
+    await for (final line
+        in bytes
+            .map<List<int>>((chunk) => chunk)
+            .transform(utf8.decoder)
+            .transform(const LineSplitter())) {
+      if (!line.startsWith('data:')) continue;
+      final raw = line.substring(5).trim();
+      if (raw.isEmpty || raw == '[DONE]') {
+        if (raw == '[DONE]') {
+          sawDone = true;
+          break;
+        }
+        continue;
+      }
+      final decoded = repairJson(raw);
+      if (decoded is! Map) continue;
+      final choices = decoded['choices'];
+      if (choices is! List || choices.isEmpty || choices.first is! Map) {
+        continue;
+      }
+      sawSsePayload = true;
+      final choice = choices.first as Map;
+      final reason = choice['finish_reason'];
+      if (reason is String) stopReason = reason;
+      final delta = choice['delta'];
+      if (delta is! Map) continue;
+      final content = _extractContentText(delta['content']);
+      if (content.isNotEmpty) {
+        text.write(content);
+        await onText(content);
+      }
+      final rawCalls = delta['tool_calls'];
+      if (rawCalls == null) continue;
+      if (rawCalls is! List) {
+        throw const MalformedProviderResponseFailure(
+          'Streamed tool calls must be a list.',
+        );
+      }
+      for (var position = 0; position < rawCalls.length; position++) {
+        final rawCall = rawCalls[position];
+        if (rawCall is! Map) {
+          throw const MalformedProviderResponseFailure(
+            'A streamed tool call is malformed.',
+          );
+        }
+        final index = rawCall['index'] is int
+            ? rawCall['index'] as int
+            : position;
+        final call = calls.putIfAbsent(index, _StreamedToolCall.new);
+        final id = rawCall['id'];
+        if (id != null) {
+          if (id is! String) {
+            throw const MalformedProviderResponseFailure(
+              'A streamed tool-call ID must be text.',
+            );
+          }
+          call.id ??= id;
+        }
+        final function = rawCall['function'];
+        if (function == null) continue;
+        if (function is! Map) {
+          throw const MalformedProviderResponseFailure(
+            'A streamed tool-call function is malformed.',
+          );
+        }
+        final name = function['name'];
+        if (name != null) {
+          if (name is! String) {
+            throw const MalformedProviderResponseFailure(
+              'A streamed tool-call name must be text.',
+            );
+          }
+          call.name ??= name;
+        }
+        final arguments = function['arguments'];
+        if (arguments != null) {
+          if (arguments is! String) {
+            throw const MalformedToolArgumentsFailure(
+              'Streamed tool arguments must be text.',
+            );
+          }
+          call.arguments.write(arguments);
+        }
+      }
+    }
+    if (!sawSsePayload) {
+      throw const MalformedProviderResponseFailure(
+        'Expected an SSE tool response, but the endpoint returned no valid SSE events.',
+      );
+    }
+    if (!sawDone && (stopReason == null || stopReason.isEmpty)) {
+      throw const MalformedProviderResponseFailure(
+        'The streamed tool response ended before a terminal event.',
+      );
+    }
+    final completeCalls = <ToolCall>[];
+    final sortedCalls = calls.entries.toList()
+      ..sort((left, right) => left.key.compareTo(right.key));
+    for (final entry in sortedCalls) {
+      final call = entry.value;
+      final id = call.id;
+      final name = call.name;
+      final encodedArguments = call.arguments.toString();
+      if (id == null || name == null || encodedArguments.isEmpty) {
+        throw const MalformedProviderResponseFailure(
+          'A streamed tool call ended before it was complete.',
+        );
+      }
+      if (utf8.encode(encodedArguments).length > 64 * 1024) {
+        throw const MalformedToolArgumentsFailure(
+          'Streamed tool arguments exceed the allowed size.',
+        );
+      }
+      try {
+        final arguments = jsonDecode(encodedArguments);
+        if (arguments is! Map) {
+          throw const MalformedToolArgumentsFailure(
+            'Streamed tool arguments must decode to an object.',
+          );
+        }
+        completeCalls.add(
+          ToolCall(
+            id: id,
+            name: name,
+            arguments: Map<String, dynamic>.from(arguments),
+          ),
+        );
+      } on ToolFailure {
+        rethrow;
+      } on FormatException {
+        throw const MalformedToolArgumentsFailure(
+          'Streamed tool arguments are not valid JSON.',
+        );
+      }
+    }
+    return ToolTurn(
+      text: text.toString(),
+      toolCalls: completeCalls,
+      stopReason: stopReason,
+    );
+  }
+
   @override
   Future<String> generateText(
     AIContextResult context, {
@@ -518,9 +709,11 @@ abstract class BaseStreamingAiService extends AiService
     Function(int?, int?)? onUsageReceived,
   }) async* {
     final stream = response.data.stream as Stream<List<int>>;
-    final stringStream = stream.map(
-      (list) => utf8.decode(list, allowMalformed: true),
-    );
+    final stringStream = stream
+        .map<List<int>>((chunk) => chunk)
+        .transform(utf8.decoder);
+    var sawSsePayload = false;
+    var sawTerminalEvent = false;
 
     try {
       await for (final chunk in stringStream.transform(const LineSplitter())) {
@@ -533,6 +726,7 @@ abstract class BaseStreamingAiService extends AiService
 
           // Check for stream completion
           if (data == '[DONE]') {
+            sawTerminalEvent = true;
             AppLogger.debug('SSE stream completed successfully');
             await for (final pending in _flushAutoDetectProbe(outputBuffer)) {
               final sanitized = _sanitizeChunk(pending, flush: false);
@@ -560,6 +754,21 @@ abstract class BaseStreamingAiService extends AiService
 
           try {
             final json = repairJson(data);
+            if (json is! Map) {
+              throw const FormatException('SSE data must be a JSON object.');
+            }
+            sawSsePayload = true;
+
+            final choices = json['choices'];
+            if (choices is List && choices.isNotEmpty && choices.first is Map) {
+              final finishReason = (choices.first as Map)['finish_reason'];
+              if (finishReason is String &&
+                  finishReason.isNotEmpty &&
+                  finishReason != 'null') {
+                sawTerminalEvent = true;
+              }
+            }
+            if (json['type'] == 'message_stop') sawTerminalEvent = true;
 
             // Check for usage information first (sent at end of stream)
             final usage = json['usage'];
@@ -647,7 +856,18 @@ abstract class BaseStreamingAiService extends AiService
         }
       }
 
-      // Flush any leftover probe content if the stream ended without [DONE].
+      if (!sawSsePayload) {
+        throw const MalformedProviderResponseFailure(
+          'Expected an SSE response, but the endpoint returned no valid SSE events.',
+        );
+      }
+      if (!sawTerminalEvent) {
+        throw const MalformedProviderResponseFailure(
+          'The streamed response ended before a terminal event.',
+        );
+      }
+
+      // A terminal event was received, so it is safe to flush buffered text.
       await for (final pending in _flushAutoDetectProbe(outputBuffer)) {
         final sanitized = _sanitizeChunk(pending, flush: false);
         if (sanitized != null) {
@@ -796,4 +1016,10 @@ abstract class BaseStreamingAiService extends AiService
     // Fallback to toString
     return content.toString();
   }
+}
+
+class _StreamedToolCall {
+  String? id;
+  String? name;
+  final StringBuffer arguments = StringBuffer();
 }

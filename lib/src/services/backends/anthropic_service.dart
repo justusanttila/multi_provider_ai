@@ -76,6 +76,7 @@ class AnthropicService extends BaseStreamingAiService {
     ToolChoice toolChoice = const ToolChoice.auto(),
     double temperature = 0.6,
     int maxTokens = 4096,
+    bool stream = false,
   }) {
     final systemPrompts = messages
         .where((message) => message.role == MessageRole.system)
@@ -87,7 +88,7 @@ class AnthropicService extends BaseStreamingAiService {
       'messages': _buildToolMessages(messages),
       'max_tokens': maxTokens,
       'temperature': temperature,
-      'stream': false,
+      'stream': stream,
     };
     if (systemPrompts.isNotEmpty)
       payload['system'] = systemPrompts.join('\n\n');

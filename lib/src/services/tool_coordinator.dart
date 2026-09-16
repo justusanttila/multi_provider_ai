@@ -13,10 +13,8 @@ import 'tool_validation.dart';
 
 enum ToolExecutionPolicy { readOnlyAutomatic, requiresApproval, disabled }
 
-typedef ToolCallHandler = Future<ToolResult> Function(
-  ToolCall call, {
-  CancelToken? cancelToken,
-});
+typedef ToolCallHandler =
+    Future<ToolResult> Function(ToolCall call, {CancelToken? cancelToken});
 
 class RegisteredTool {
   const RegisteredTool({
@@ -236,7 +234,9 @@ class ToolRunOutcome {
 
 typedef ToolRunEventListener = FutureOr<void> Function(ToolRunEvent event);
 
-/// Coordinates a bounded, non-streaming tool conversation above [AiService].
+/// Coordinates a bounded tool conversation above [AiService]. OpenAI-
+/// compatible services stream ordinary assistant text while buffering native
+/// tool-call argument fragments until a complete call can be validated.
 /// Handler cancellation is cooperative: handlers must honor [CancelToken] and
 /// mutating handlers must be idempotent or reconciled after a timeout.
 class ToolCoordinator {
@@ -281,6 +281,7 @@ class ToolCoordinator {
     required String model,
     required Set<String> approvedCallIds,
     Map<String, ToolResult> reconciledResults = const {},
+    Map<String, ToolResult> rejectedCallResults = const {},
     CancelToken? cancelToken,
     ToolRunEventListener? onEvent,
   }) async {
@@ -304,6 +305,26 @@ class ToolCoordinator {
           item.copyWith(
             state: ToolCallExecutionState.completed,
             result: reconciled,
+          ),
+        );
+      } else if (item.requiresApproval &&
+          rejectedCallResults.containsKey(item.call.id)) {
+        final rejection = rejectedCallResults[item.call.id]!;
+        if (rejection.toolCallId != item.call.id) {
+          return ToolRunOutcome(
+            messages: paused.messages,
+            pendingCalls: paused.pendingCalls,
+            failure: const ToolHandlerFailure(
+              'A rejected tool result has a mismatched call ID.',
+            ),
+            rounds: paused.rounds,
+            callsUsed: paused.callsUsed,
+          );
+        }
+        resolved.add(
+          item.copyWith(
+            state: ToolCallExecutionState.completed,
+            result: rejection,
           ),
         );
       } else if (item.requiresApproval &&
@@ -547,6 +568,50 @@ class ToolCoordinator {
   ) async {
     try {
       final context = MessagesContext(messages);
+      if (service is BaseStreamingAiService &&
+          service.toolCapabilities.streamingToolCalls) {
+        var emittedAssistantText = false;
+        final streamingService = service as BaseStreamingAiService;
+        try {
+          return _Generation.turn(
+            await streamingService.generateToolTurnStreamWithOptions(
+              context,
+              model: model,
+              tools: tools.map((tool) => tool.definition).toList(),
+              cancelToken: cancelToken,
+              toolChoice: toolChoice,
+              temperature: options.temperature,
+              maxTokens: options.maxTokens,
+              onText: (text) async {
+                if (text.isNotEmpty) emittedAssistantText = true;
+                await _emit(
+                  onEvent,
+                  ToolRunEvent(ToolRunEventType.assistantText, text: text),
+                );
+              },
+            ),
+          );
+        } catch (_) {
+          // Some OpenAI-compatible servers accept tools but reject SSE tool
+          // deltas. Before any text is visible (and before a tool can run),
+          // retry the same model request without streaming. Once text has
+          // been emitted, retrying could duplicate visible assistant output.
+          if (emittedAssistantText || cancelToken?.isCancelled == true) {
+            rethrow;
+          }
+          return _Generation.turn(
+            await streamingService.generateToolTurnWithOptions(
+              context,
+              model: model,
+              tools: tools.map((tool) => tool.definition).toList(),
+              cancelToken: cancelToken,
+              toolChoice: toolChoice,
+              temperature: options.temperature,
+              maxTokens: options.maxTokens,
+            ),
+          );
+        }
+      }
       if (service is BaseStreamingAiService)
         return _Generation.turn(
           await (service as BaseStreamingAiService).generateToolTurnWithOptions(
@@ -577,7 +642,11 @@ class ToolCoordinator {
         await _failed(
           messages,
           MalformedProviderResponseFailure(
-            'Tool request failed.',
+            error.type == DioExceptionType.receiveTimeout
+                ? 'Response timed out after ${error.requestOptions.receiveTimeout?.inSeconds ?? 0} seconds.'
+                : error.type == DioExceptionType.connectionTimeout
+                ? 'Connection timed out before the tool response started.'
+                : 'Tool request failed: ${error.type.name}.',
             context: {'reason': error.type.name},
           ),
           rounds,

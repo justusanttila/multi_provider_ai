@@ -13,29 +13,35 @@ import '../tool_capabilities.dart';
 
 class OpenaiCompatibleService extends BaseStreamingAiService {
   @override
-  ToolCapabilities get toolCapabilities => ToolCapabilities.openAiCompatible;
+  ToolCapabilities get toolCapabilities =>
+      ToolCapabilities.openAiCompatibleStreaming;
   final String? apiKey;
 
-  OpenaiCompatibleService({String? baseUrl, required this.apiKey})
-    : super(
-        Dio(
-          BaseOptions(
-            baseUrl:
-                baseUrl ??
-                BackendConfig.forBackend(ApiBackend.openaicompatible).baseUrl,
-            headers: {
-              'Content-Type': 'application/json',
-              ...BackendConfig.forBackend(
-                ApiBackend.openaicompatible,
-              ).authStrategy.getHeaders(apiKey),
-            },
-            connectTimeout: const Duration(seconds: 10),
-            receiveTimeout: const Duration(seconds: 30),
-          ),
-        ),
-        thinkingConfig:
-            ThinkingTokenConfig.none, // Auto-detect thinking format at runtime
-      );
+  OpenaiCompatibleService({
+    String? baseUrl,
+    required this.apiKey,
+    Duration? receiveTimeout,
+  }) : super(
+         Dio(
+           BaseOptions(
+             baseUrl:
+                 baseUrl ??
+                 BackendConfig.forBackend(ApiBackend.openaicompatible).baseUrl,
+             headers: {
+               'Content-Type': 'application/json',
+               ...BackendConfig.forBackend(
+                 ApiBackend.openaicompatible,
+               ).authStrategy.getHeaders(apiKey),
+             },
+             connectTimeout: const Duration(seconds: 10),
+             // Local inference often takes longer than hosted APIs. Consumers
+             // may lower this, but never inherit the old 30-second ceiling.
+             receiveTimeout: receiveTimeout ?? const Duration(minutes: 5),
+           ),
+         ),
+         thinkingConfig:
+             ThinkingTokenConfig.none, // Auto-detect thinking format at runtime
+       );
 
   @override
   Map<String, dynamic> buildRequestPayload({
@@ -62,7 +68,7 @@ class OpenaiCompatibleService extends BaseStreamingAiService {
         baseUrl: dio.options.baseUrl,
         headers: dio.options.headers,
         connectTimeout: const Duration(seconds: 3),
-        receiveTimeout: const Duration(seconds: 5),
+        receiveTimeout: const Duration(seconds: 10),
       ),
     );
 

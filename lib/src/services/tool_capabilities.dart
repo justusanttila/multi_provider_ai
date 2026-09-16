@@ -21,6 +21,18 @@ class ToolCapabilities {
     forcedToolChoice: true,
     toolResultContinuation: true,
   );
+
+  /// The local OpenAI-compatible adapter uses the OpenAI SSE tool-delta
+  /// format, which is parsed by [BaseStreamingAiService]. Other hosted
+  /// backends keep their conservative capability declarations until their
+  /// stream format has been verified separately.
+  static const openAiCompatibleStreaming = ToolCapabilities(
+    nonStreamingToolCalls: true,
+    streamingToolCalls: true,
+    parallelToolCalls: true,
+    forcedToolChoice: true,
+    toolResultContinuation: true,
+  );
   static const anthropic = ToolCapabilities(
     nonStreamingToolCalls: true,
     parallelToolCalls: true,

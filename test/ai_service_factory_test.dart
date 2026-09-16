@@ -147,5 +147,19 @@ void main() {
       );
       expect(service, isA<OpenaiCompatibleService>());
     });
+
+    test('OpenAI-compatible backends permit a blank API key', () {
+      expect(
+        AiServiceFactory.requiresApiKey(ApiBackend.openaicompatible),
+        isFalse,
+      );
+      expect(
+        () => AiServiceFactory.createService(
+          backend: ApiBackend.openaicompatible,
+          apiKey: '',
+        ),
+        returnsNormally,
+      );
+    });
   });
 }

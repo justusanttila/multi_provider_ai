@@ -23,6 +23,20 @@ import './backends/deepseek_service.dart';
 
 /// Factory for creating AI service instances
 class AiServiceFactory {
+  /// Fetches the models advertised by one configured backend. Keeping this at
+  /// the factory prevents consumers from duplicating backend construction.
+  static Future<List<String>> fetchModels({
+    required ApiBackend backend,
+    String? apiKey,
+    String? baseUrl,
+    Duration? receiveTimeout,
+  }) => createService(
+    backend: backend,
+    apiKey: apiKey,
+    baseUrl: baseUrl,
+    receiveTimeout: receiveTimeout,
+  ).fetchModels();
+
   /// Create an AI service for the specified backend.
   ///
   /// Pass [thinkingConfig] to override the service's parser config after
@@ -31,6 +45,7 @@ class AiServiceFactory {
     required ApiBackend backend,
     String? apiKey,
     String? baseUrl,
+    Duration? receiveTimeout,
     String? openRouterAppName,
     String? openRouterSiteUrl,
     String azureApiVersion = '2024-02-15-preview',
@@ -41,6 +56,7 @@ class AiServiceFactory {
       backend: backend,
       apiKey: apiKey,
       baseUrl: baseUrl,
+      receiveTimeout: receiveTimeout,
       config: config,
       openRouterAppName: openRouterAppName,
       openRouterSiteUrl: openRouterSiteUrl,
@@ -53,6 +69,7 @@ class AiServiceFactory {
     required ApiBackend backend,
     String? apiKey,
     String? baseUrl,
+    Duration? receiveTimeout,
     required BackendConfig config,
     String? openRouterAppName,
     String? openRouterSiteUrl,
@@ -75,6 +92,7 @@ class AiServiceFactory {
         return OpenaiCompatibleService(
           apiKey: apiKey ?? '',
           baseUrl: baseUrl ?? config.baseUrl,
+          receiveTimeout: receiveTimeout,
         );
       case ApiBackend.anthropic:
         return AnthropicService(
@@ -161,6 +179,9 @@ class AiServiceFactory {
 
   /// Check if a backend requires an API key
   static bool requiresApiKey(ApiBackend backend) {
+    // OpenAI-compatible servers include local, keyless implementations such
+    // as KoboldCpp. A supplied key is still forwarded when present.
+    if (backend == ApiBackend.openaicompatible) return false;
     final config = BackendConfig.forBackend(backend);
     return config.authStrategy is! NoAuthStrategy;
   }
