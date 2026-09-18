@@ -61,6 +61,7 @@ class ToolRunOptions {
 }
 
 enum ToolRunEventType {
+  modelTurn,
   assistantText,
   proposedCall,
   awaitingApproval,
@@ -86,7 +87,9 @@ class ToolRunEvent {
   /// Present on [ToolRunEventType.assistantText].
   final String? text;
 
-  /// Present on [ToolRunEventType.assistantText], including calls and reason.
+  /// Present on [ToolRunEventType.modelTurn] after a complete provider turn
+  /// has been parsed, including token usage when reported. It is also present
+  /// on the final full [ToolRunEventType.assistantText] event.
   final ToolTurn? turn;
   final ToolCall? call;
   final ToolResult? result;
@@ -430,6 +433,10 @@ class ToolCoordinator {
       if (generated.outcome != null) return generated.outcome!;
       final turn = generated.turn!;
       rounds++;
+      await _emit(
+        onEvent,
+        ToolRunEvent(ToolRunEventType.modelTurn, turn: turn),
+      );
       if (turn.text.isNotEmpty)
         await _emit(
           onEvent,

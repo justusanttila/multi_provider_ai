@@ -326,10 +326,17 @@ abstract class BaseStreamingAiService extends AiService
       throw const MalformedProviderResponseFailure(
         'Assistant tool response finish reason must be text or null.',
       );
+    final usage = data['usage'];
     return ToolTurn(
       text: content as String? ?? '',
       toolCalls: calls,
       stopReason: finishReason as String?,
+      inputTokens: usage is Map
+          ? _usageToken(usage, const ['prompt_tokens', 'input_tokens'])
+          : null,
+      outputTokens: usage is Map
+          ? _usageToken(usage, const ['completion_tokens', 'output_tokens'])
+          : null,
     );
   }
 
@@ -443,6 +450,8 @@ abstract class BaseStreamingAiService extends AiService
     final text = StringBuffer();
     final calls = <int, _StreamedToolCall>{};
     String? stopReason;
+    int? inputTokens;
+    int? outputTokens;
     var sawSsePayload = false;
     var sawDone = false;
     final bytes = response.data.stream as Stream<List<int>>;
@@ -462,6 +471,15 @@ abstract class BaseStreamingAiService extends AiService
       }
       final decoded = repairJson(raw);
       if (decoded is! Map) continue;
+      final usage = decoded['usage'];
+      if (usage is Map) {
+        inputTokens =
+            _usageToken(usage, const ['prompt_tokens', 'input_tokens']) ??
+            inputTokens;
+        outputTokens =
+            _usageToken(usage, const ['completion_tokens', 'output_tokens']) ??
+            outputTokens;
+      }
       final choices = decoded['choices'];
       if (choices is! List || choices.isEmpty || choices.first is! Map) {
         continue;
@@ -585,6 +603,8 @@ abstract class BaseStreamingAiService extends AiService
       text: text.toString(),
       toolCalls: completeCalls,
       stopReason: stopReason,
+      inputTokens: inputTokens,
+      outputTokens: outputTokens,
     );
   }
 
@@ -1022,4 +1042,12 @@ class _StreamedToolCall {
   String? id;
   String? name;
   final StringBuffer arguments = StringBuffer();
+}
+
+int? _usageToken(Map<dynamic, dynamic> usage, List<String> keys) {
+  for (final key in keys) {
+    final value = usage[key];
+    if (value is num) return value.toInt();
+  }
+  return null;
 }

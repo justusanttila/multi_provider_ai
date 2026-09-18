@@ -97,9 +97,14 @@ void main() {
           text: 'Working',
           toolCalls: [call],
           stopReason: 'tool_calls',
+          inputTokens: 120,
+          outputTokens: 30,
         ).toJson(),
-      ).toolCalls,
-      [call],
+      ),
+      isA<ToolTurn>()
+          .having((turn) => turn.toolCalls, 'toolCalls', [call])
+          .having((turn) => turn.inputTokens, 'inputTokens', 120)
+          .having((turn) => turn.outputTokens, 'outputTokens', 30),
     );
   });
 
@@ -188,6 +193,17 @@ void main() {
         }),
         throwsA(isA<MalformedProviderResponseFailure>()),
       );
+      final turn = service.parseToolTurn({
+        'choices': [
+          {
+            'finish_reason': 'stop',
+            'message': {'content': 'done'},
+          },
+        ],
+        'usage': {'prompt_tokens': 321, 'completion_tokens': 45},
+      });
+      expect(turn.inputTokens, 321);
+      expect(turn.outputTokens, 45);
     },
   );
 
@@ -230,52 +246,64 @@ void main() {
       'content': '15 C',
       'is_error': true,
     });
+    final turn = service.parseToolTurn({
+      'content': [
+        {'type': 'text', 'text': 'done'},
+      ],
+      'stop_reason': 'end_turn',
+      'usage': {'input_tokens': 210, 'output_tokens': 18},
+    });
+    expect(turn.inputTokens, 210);
+    expect(turn.outputTokens, 18);
   });
 
-  test('coordinator validates calls, pauses mutating tools, and resumes only approved calls', () async {
-    final service = _ScriptedService([
-      ToolTurn(
-        toolCalls: [
-          ToolCall(
-            id: 'call-1',
-            name: 'weather',
-            arguments: {'city': 'Helsinki'},
+  test(
+    'coordinator validates calls, pauses mutating tools, and resumes only approved calls',
+    () async {
+      final service = _ScriptedService([
+        ToolTurn(
+          toolCalls: [
+            ToolCall(
+              id: 'call-1',
+              name: 'weather',
+              arguments: {'city': 'Helsinki'},
+            ),
+          ],
+        ),
+        ToolTurn(text: 'It is 15 C.', stopReason: 'stop'),
+      ]);
+      var executions = 0;
+      final coordinator = ToolCoordinator(
+        service: service,
+        tools: [
+          RegisteredTool(
+            definition: definition(),
+            policy: ToolExecutionPolicy.requiresApproval,
+            handler: (call, {cancelToken}) async {
+              executions++;
+              return ToolResult(toolCallId: call.id, content: '15 C');
+            },
           ),
         ],
-      ),
-      ToolTurn(text: 'It is 15 C.', stopReason: 'stop'),
-    ]);
-    var executions = 0;
-    final coordinator = ToolCoordinator(
-      service: service,
-      tools: [
-        RegisteredTool(
-          definition: definition(),
-          policy: ToolExecutionPolicy.requiresApproval,
-          handler: (call, {cancelToken}) async {
-            executions++;
-            return ToolResult(toolCallId: call.id, content: '15 C');
-          },
-        ),
-      ],
-    );
-    final paused = await coordinator.run(
-      MessagesContext([
-        ChatMessage(content: 'Weather?', role: MessageRole.user),
-      ]),
-      model: 'test',
-    );
-    expect(paused.isPaused, isTrue);
-    expect(executions, 0);
-    final done = await coordinator.resume(
-      paused,
-      model: 'test',
-      approvedCallIds: {'call-1'},
-    );
-    expect(executions, 1);
-    expect(done.finalText, 'It is 15 C.');
-    expect(service.requests[1].last.toolCallId, 'call-1');
-  });
+      );
+      final paused = await coordinator.run(
+        MessagesContext([
+          ChatMessage(content: 'Weather?', role: MessageRole.user),
+        ]),
+        model: 'test',
+      );
+      expect(paused.isPaused, isTrue);
+      expect(executions, 0);
+      final done = await coordinator.resume(
+        paused,
+        model: 'test',
+        approvedCallIds: {'call-1'},
+      );
+      expect(executions, 1);
+      expect(done.finalText, 'It is 15 C.');
+      expect(service.requests[1].last.toolCallId, 'call-1');
+    },
+  );
 
   test(
     'coordinator returns schema failures without invoking a handler',
@@ -495,7 +523,12 @@ void main() {
 
   test('assistant-text events include renderable text and turn data', () async {
     final service = _ScriptedService([
-      ToolTurn(text: 'Hello', stopReason: 'stop'),
+      ToolTurn(
+        text: 'Hello',
+        stopReason: 'stop',
+        inputTokens: 25,
+        outputTokens: 4,
+      ),
     ]);
     final events = <ToolRunEvent>[];
     final outcome = await ToolCoordinator(service: service, tools: const [])
@@ -508,7 +541,20 @@ void main() {
       (value) => value.type == ToolRunEventType.assistantText,
     );
     expect(event.text, 'Hello');
-    expect(event.turn, ToolTurn(text: 'Hello', stopReason: 'stop'));
+    expect(
+      event.turn,
+      ToolTurn(
+        text: 'Hello',
+        stopReason: 'stop',
+        inputTokens: 25,
+        outputTokens: 4,
+      ),
+    );
+    final modelTurn = events.singleWhere(
+      (value) => value.type == ToolRunEventType.modelTurn,
+    );
+    expect(modelTurn.turn?.inputTokens, 25);
+    expect(modelTurn.turn?.outputTokens, 4);
     expect(outcome.finalText, 'Hello');
   });
 
@@ -544,49 +590,52 @@ void main() {
     },
   );
 
-  test('cancellation stops a request before dispatch and stops a cooperative handler', () async {
-    final requestService = _ScriptedService([ToolTurn(text: 'never')]);
-    final cancelled = CancelToken()..cancel('test');
-    final requestOutcome =
-        await ToolCoordinator(service: requestService, tools: const []).run(
-          MessagesContext([ChatMessage(content: 'Hi', role: 'user')]),
-          model: 'test',
-          cancelToken: cancelled,
-        );
-    expect(requestOutcome.cancelled, isTrue);
-    expect(requestService.requests, isEmpty);
+  test(
+    'cancellation stops a request before dispatch and stops a cooperative handler',
+    () async {
+      final requestService = _ScriptedService([ToolTurn(text: 'never')]);
+      final cancelled = CancelToken()..cancel('test');
+      final requestOutcome =
+          await ToolCoordinator(service: requestService, tools: const []).run(
+            MessagesContext([ChatMessage(content: 'Hi', role: 'user')]),
+            model: 'test',
+            cancelToken: cancelled,
+          );
+      expect(requestOutcome.cancelled, isTrue);
+      expect(requestService.requests, isEmpty);
 
-    final handlerService = _ScriptedService([
-      ToolTurn(
-        toolCalls: [
-          ToolCall(
-            id: 'cancel',
-            name: 'weather',
-            arguments: {'city': 'Helsinki'},
-          ),
-        ],
-      ),
-    ]);
-    final handlerToken = CancelToken();
-    final handlerOutcome =
-        await ToolCoordinator(
-          service: handlerService,
-          tools: [
-            RegisteredTool(
-              definition: definition(),
-              handler: (call, {cancelToken}) async {
-                cancelToken!.cancel('handler cancelled');
-                throw StateError('cancelled cooperatively');
-              },
+      final handlerService = _ScriptedService([
+        ToolTurn(
+          toolCalls: [
+            ToolCall(
+              id: 'cancel',
+              name: 'weather',
+              arguments: {'city': 'Helsinki'},
             ),
           ],
-        ).run(
-          MessagesContext([ChatMessage(content: 'Hi', role: 'user')]),
-          model: 'test',
-          cancelToken: handlerToken,
-        );
-    expect(handlerOutcome.cancelled, isTrue);
-  });
+        ),
+      ]);
+      final handlerToken = CancelToken();
+      final handlerOutcome =
+          await ToolCoordinator(
+            service: handlerService,
+            tools: [
+              RegisteredTool(
+                definition: definition(),
+                handler: (call, {cancelToken}) async {
+                  cancelToken!.cancel('handler cancelled');
+                  throw StateError('cancelled cooperatively');
+                },
+              ),
+            ],
+          ).run(
+            MessagesContext([ChatMessage(content: 'Hi', role: 'user')]),
+            model: 'test',
+            cancelToken: handlerToken,
+          );
+      expect(handlerOutcome.cancelled, isTrue);
+    },
+  );
 
   test('handler failures and configured call limits are recoverable', () async {
     final handlerService = _ScriptedService([

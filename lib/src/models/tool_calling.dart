@@ -196,12 +196,16 @@ class ToolTurn {
     String text = '',
     List<ToolCall> toolCalls = const [],
     this.stopReason,
+    this.inputTokens,
+    this.outputTokens,
   }) : text = text,
        toolCalls = List.unmodifiable(List<ToolCall>.from(toolCalls));
 
   final String text;
   final List<ToolCall> toolCalls;
   final String? stopReason;
+  final int? inputTokens;
+  final int? outputTokens;
 
   bool get requiresToolResults => toolCalls.isNotEmpty;
 
@@ -209,13 +213,17 @@ class ToolTurn {
     'text': text,
     'toolCalls': toolCalls.map((call) => call.toJson()).toList(),
     if (stopReason != null) 'stopReason': stopReason,
+    if (inputTokens != null) 'inputTokens': inputTokens,
+    if (outputTokens != null) 'outputTokens': outputTokens,
   };
 
   factory ToolTurn.fromJson(Map<String, dynamic> json) {
     final calls = json['toolCalls'] ?? const [];
     if ((json['text'] != null && json['text'] is! String) ||
         calls is! List ||
-        (json['stopReason'] != null && json['stopReason'] is! String))
+        (json['stopReason'] != null && json['stopReason'] is! String) ||
+        (json['inputTokens'] != null && json['inputTokens'] is! num) ||
+        (json['outputTokens'] != null && json['outputTokens'] is! num))
       throw ToolFormatException('Malformed tool turn.');
     return ToolTurn(
       text: json['text'] as String? ?? '',
@@ -225,6 +233,8 @@ class ToolTurn {
         return ToolCall.fromJson(Map<String, dynamic>.from(value));
       }).toList(),
       stopReason: json['stopReason'] as String?,
+      inputTokens: (json['inputTokens'] as num?)?.toInt(),
+      outputTokens: (json['outputTokens'] as num?)?.toInt(),
     );
   }
 
@@ -233,10 +243,18 @@ class ToolTurn {
       other is ToolTurn &&
       text == other.text &&
       stopReason == other.stopReason &&
+      inputTokens == other.inputTokens &&
+      outputTokens == other.outputTokens &&
       _jsonEquals(toolCalls, other.toolCalls);
 
   @override
-  int get hashCode => Object.hash(text, stopReason, Object.hashAll(toolCalls));
+  int get hashCode => Object.hash(
+    text,
+    stopReason,
+    inputTokens,
+    outputTokens,
+    Object.hashAll(toolCalls),
+  );
 }
 
 String _nonEmpty(String value, String label) {

@@ -193,11 +193,18 @@ class AnthropicService extends BaseStreamingAiService {
         );
       }
     }
+    final usage = data['usage'];
     return ToolTurn(
       text: text.toString(),
       toolCalls: calls,
       stopReason: data['stop_reason'] is String
           ? data['stop_reason'] as String
+          : null,
+      inputTokens: usage is Map && usage['input_tokens'] is num
+          ? (usage['input_tokens'] as num).toInt()
+          : null,
+      outputTokens: usage is Map && usage['output_tokens'] is num
+          ? (usage['output_tokens'] as num).toInt()
           : null,
     );
   }
