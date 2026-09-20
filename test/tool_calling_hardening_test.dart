@@ -51,6 +51,49 @@ class _ScriptedService implements AiService, ToolCapabilitiesProvider {
   }
 }
 
+class _FailingToolService implements AiService, ToolCapabilitiesProvider {
+  _FailingToolService(this.error);
+
+  final DioException error;
+
+  @override
+  ToolCapabilities get toolCapabilities => ToolCapabilities.openAiCompatible;
+
+  @override
+  bool get supportsTools => true;
+
+  @override
+  Future<List<String>> fetchModels() async => const [];
+
+  @override
+  Future<String> generateText(
+    AIContextResult context, {
+    required String model,
+    CancelToken? cancelToken,
+    String type = 'unknown',
+  }) async => '';
+
+  @override
+  Stream<StreamingChunk> generateTextStream(
+    AIContextResult context, {
+    required String model,
+    double temperature = .6,
+    int maxTokens = 4096,
+    int maxContext = 32768,
+    CancelToken? cancelToken,
+    String type = 'unknown',
+  }) => const Stream.empty();
+
+  @override
+  Future<ToolTurn> generateToolTurn(
+    AIContextResult context, {
+    required String model,
+    required List<ToolDefinition> tools,
+    CancelToken? cancelToken,
+    String type = 'unknown',
+  }) async => throw error;
+}
+
 void main() {
   final schema = <String, dynamic>{
     'type': 'object',
@@ -70,6 +113,44 @@ void main() {
     description: 'Gets weather',
     inputSchema: schema,
   );
+
+  test('provider rejection includes safe HTTP diagnostics', () async {
+    final request = RequestOptions(path: '/chat/completions');
+    final service = _FailingToolService(
+      DioException(
+        requestOptions: request,
+        type: DioExceptionType.badResponse,
+        response: Response<dynamic>(
+          requestOptions: request,
+          statusCode: 400,
+          data: {
+            'error': {
+              'code': 'unsupported_parameter',
+              'message': 'tool_choice is not supported by this endpoint',
+            },
+          },
+        ),
+      ),
+    );
+
+    final outcome = await ToolCoordinator(service: service, tools: const [])
+        .run(
+          MessagesContext([ChatMessage(content: 'Hi', role: 'user')]),
+          model: 'test',
+        );
+
+    expect(
+      outcome.failure?.message,
+      'Tool request failed (HTTP 400): '
+      'tool_choice is not supported by this endpoint.',
+    );
+    expect(outcome.failure?.context, {
+      'reason': 'badResponse',
+      'statusCode': '400',
+      'providerCode': 'unsupported_parameter',
+      'providerMessage': 'tool_choice is not supported by this endpoint',
+    });
+  });
 
   test('tool values round-trip and defend nested input maps', () {
     final input = <String, dynamic>{
@@ -342,6 +423,46 @@ void main() {
       expect(executions, 0);
       expect(outcome.finalText, 'okay');
       expect(service.requests[1].last.toolResultIsError, isTrue);
+    },
+  );
+
+  test(
+    'successful terminal tool ends run without another model turn',
+    () async {
+      final service = _ScriptedService([
+        ToolTurn(
+          toolCalls: [
+            ToolCall(
+              id: 'save',
+              name: 'weather',
+              arguments: {'city': 'Helsinki'},
+            ),
+          ],
+        ),
+      ]);
+      final coordinator = ToolCoordinator(
+        service: service,
+        tools: [
+          RegisteredTool(
+            definition: definition(),
+            terminalOnSuccess: true,
+            handler: (call, {cancelToken}) async =>
+                ToolResult(toolCallId: call.id, content: 'saved'),
+          ),
+        ],
+      );
+
+      final outcome = await coordinator.run(
+        MessagesContext([ChatMessage(content: 'Weather?', role: 'user')]),
+        model: 'test',
+      );
+
+      expect(outcome.isComplete, isTrue);
+      expect(outcome.stopReason, 'terminal_tool');
+      expect(outcome.rounds, 1);
+      expect(outcome.callsUsed, 1);
+      expect(service.requests, hasLength(1));
+      expect(outcome.messages.last.role, MessageRole.tool);
     },
   );
 

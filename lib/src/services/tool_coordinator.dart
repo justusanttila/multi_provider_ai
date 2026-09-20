@@ -21,11 +21,19 @@ class RegisteredTool {
     required this.definition,
     required this.handler,
     this.policy = ToolExecutionPolicy.readOnlyAutomatic,
+    this.terminalOnSuccess = false,
   });
 
   final ToolDefinition definition;
   final ToolCallHandler handler;
   final ToolExecutionPolicy policy;
+
+  /// Ends the run immediately after this tool returns a successful result.
+  ///
+  /// This is useful for single-purpose structured-output tools: a successful
+  /// call is already the complete model response, so asking for an additional
+  /// assistant turn only adds latency and another opportunity for failure.
+  final bool terminalOnSuccess;
 }
 
 class ToolRunOptions {
@@ -375,6 +383,15 @@ class ToolCoordinator {
       ...paused.messages,
       ...executed.calls.map((item) => _resultMessage(item.result!)),
     ];
+    if (_hasSuccessfulTerminalCall(executed.calls)) {
+      await _emit(onEvent, const ToolRunEvent(ToolRunEventType.completed));
+      return ToolRunOutcome(
+        messages: messages,
+        stopReason: 'terminal_tool',
+        rounds: paused.rounds,
+        callsUsed: paused.callsUsed,
+      );
+    }
     return _run(
       messages,
       model: model,
@@ -552,6 +569,15 @@ class ToolCoordinator {
       messages.addAll(
         executed.calls.map((item) => _resultMessage(item.result!)),
       );
+      if (_hasSuccessfulTerminalCall(executed.calls)) {
+        await _emit(onEvent, const ToolRunEvent(ToolRunEventType.completed));
+        return ToolRunOutcome(
+          messages: messages,
+          stopReason: 'terminal_tool',
+          rounds: rounds,
+          callsUsed: callsUsed,
+        );
+      }
     }
     return _failed(
       messages,
@@ -645,6 +671,15 @@ class ToolCoordinator {
         return _Generation.outcome(
           await _cancelled(messages, rounds, callsUsed, onEvent),
         );
+      final statusCode = error.response?.statusCode;
+      final providerError = _providerError(error.response?.data);
+      final failureContext = <String, String>{
+        'reason': error.type.name,
+        if (statusCode != null) 'statusCode': '$statusCode',
+        if (providerError.code != null) 'providerCode': providerError.code!,
+        if (providerError.message != null)
+          'providerMessage': providerError.message!,
+      };
       return _Generation.outcome(
         await _failed(
           messages,
@@ -653,8 +688,12 @@ class ToolCoordinator {
                 ? 'Response timed out after ${error.requestOptions.receiveTimeout?.inSeconds ?? 0} seconds.'
                 : error.type == DioExceptionType.connectionTimeout
                 ? 'Connection timed out before the tool response started.'
-                : 'Tool request failed: ${error.type.name}.',
-            context: {'reason': error.type.name},
+                : _requestFailureMessage(
+                    error.type,
+                    statusCode: statusCode,
+                    providerMessage: providerError.message,
+                  ),
+            context: failureContext,
           ),
           rounds,
           callsUsed,
@@ -678,6 +717,40 @@ class ToolCoordinator {
         ),
       );
     }
+  }
+
+  static String _requestFailureMessage(
+    DioExceptionType type, {
+    int? statusCode,
+    String? providerMessage,
+  }) {
+    final status = statusCode == null ? '' : ' (HTTP $statusCode)';
+    final detail = providerMessage == null ? type.name : providerMessage;
+    return 'Tool request failed$status: $detail.';
+  }
+
+  static ({String? code, String? message}) _providerError(dynamic data) {
+    if (data is! Map) return (code: null, message: null);
+    final nested = data['error'];
+    final code = nested is Map
+        ? _boundedProviderValue(nested['code'])
+        : _boundedProviderValue(data['code']);
+    final message = nested is Map
+        ? _boundedProviderValue(nested['message'] ?? nested['detail'])
+        : _boundedProviderValue(
+            nested is String ? nested : data['message'] ?? data['detail'],
+          );
+    return (code: code, message: message);
+  }
+
+  static String? _boundedProviderValue(dynamic value) {
+    if (value == null) return null;
+    final normalized = value.toString().replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (normalized.isEmpty) return null;
+    const maxLength = 600;
+    return normalized.length <= maxLength
+        ? normalized
+        : '${normalized.substring(0, maxLength)}…';
   }
 
   Future<List<PendingToolCall>> _prepareBatch(
@@ -874,6 +947,14 @@ class ToolCoordinator {
     }
     return null;
   }
+
+  bool _hasSuccessfulTerminalCall(Iterable<PendingToolCall> calls) =>
+      calls.any((item) {
+        final result = item.result;
+        return result != null &&
+            !result.isError &&
+            _registered(item.call.name)?.terminalOnSuccess == true;
+      });
 
   bool _historyContainsCallId(Iterable<ChatMessage> messages, String id) =>
       messages.any((message) => message.toolCalls.any((call) => call.id == id));
