@@ -147,6 +147,51 @@ class _StreamingScriptedService extends BaseStreamingAiService {
   }
 }
 
+class _StreamingFallbackService extends BaseStreamingAiService {
+  _StreamingFallbackService()
+    : super(Dio(BaseOptions(baseUrl: 'https://example.invalid')));
+
+  @override
+  ToolCapabilities get toolCapabilities =>
+      ToolCapabilities.openAiCompatibleStreaming;
+
+  @override
+  Map<String, dynamic> buildRequestPayload({
+    required List<ChatMessage> messages,
+    required String model,
+    required double temperature,
+    required int maxTokens,
+    required bool stream,
+  }) => const {};
+
+  @override
+  Future<ToolTurn> generateToolTurnStreamWithOptions(
+    AIContextResult context, {
+    required String model,
+    required List<ToolDefinition> tools,
+    required FutureOr<void> Function(String text) onText,
+    FutureOr<void> Function(String text)? onThinking,
+    FutureOr<void> Function()? onToolCallStarted,
+    CancelToken? cancelToken,
+    ToolChoice toolChoice = const ToolChoice.auto(),
+    double temperature = 0.6,
+    int maxTokens = 4096,
+  }) async => throw const MalformedProviderResponseFailure(
+    'Endpoint did not return SSE tool deltas.',
+  );
+
+  @override
+  Future<ToolTurn> generateToolTurnWithOptions(
+    AIContextResult context, {
+    required String model,
+    required List<ToolDefinition> tools,
+    CancelToken? cancelToken,
+    ToolChoice toolChoice = const ToolChoice.auto(),
+    double temperature = 0.6,
+    int maxTokens = 4096,
+  }) async => ToolTurn(text: 'Fallback response');
+}
+
 void main() {
   final schema = <String, dynamic>{
     'type': 'object',
@@ -857,6 +902,34 @@ void main() {
       expect(toolStreamingIndex, greaterThan(firstTextIndex));
       expect(proposedIndex, greaterThan(toolStreamingIndex));
       expect(outcome.finalText, 'After the card.');
+    },
+  );
+
+  test(
+    'non-streaming fallback is exposed while the provider is running',
+    () async {
+      final events = <ToolRunEvent>[];
+
+      final outcome =
+          await ToolCoordinator(
+            service: _StreamingFallbackService(),
+            tools: const [],
+          ).run(
+            MessagesContext([ChatMessage(content: 'Plan it', role: 'user')]),
+            model: 'test',
+            onEvent: events.add,
+          );
+
+      final pendingIndex = events.indexWhere(
+        (event) => event.type == ToolRunEventType.toolCallFallback,
+      );
+      final completedTextIndex = events.indexWhere(
+        (event) =>
+            event.type == ToolRunEventType.assistantText && event.turn != null,
+      );
+      expect(pendingIndex, greaterThanOrEqualTo(0));
+      expect(completedTextIndex, greaterThan(pendingIndex));
+      expect(outcome.finalText, 'Fallback response');
     },
   );
 

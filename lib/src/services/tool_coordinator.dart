@@ -79,6 +79,14 @@ enum ToolRunEventType {
   assistantThinking,
   assistantText,
   toolCallStreaming,
+
+  /// A tool-enabled model request is continuing without streamed tool deltas
+  /// because the selected provider does not advertise streamed tool support.
+  toolCallPending,
+
+  /// A provider advertised streamed tool calls, but its streamed response
+  /// could not be used and the request is being retried without streaming.
+  toolCallFallback,
   proposedCall,
   awaitingApproval,
   executing,
@@ -692,6 +700,10 @@ class ToolCoordinator {
           if (emittedVisibleOutput || cancelToken?.isCancelled == true) {
             rethrow;
           }
+          await _emit(
+            onEvent,
+            const ToolRunEvent(ToolRunEventType.toolCallFallback),
+          );
           return _Generation.turn(
             await streamingService.generateToolTurnWithOptions(
               context,
@@ -705,7 +717,11 @@ class ToolCoordinator {
           );
         }
       }
-      if (service is BaseStreamingAiService)
+      if (service is BaseStreamingAiService) {
+        await _emit(
+          onEvent,
+          const ToolRunEvent(ToolRunEventType.toolCallPending),
+        );
         return _Generation.turn(
           await (service as BaseStreamingAiService).generateToolTurnWithOptions(
             context,
@@ -717,6 +733,11 @@ class ToolCoordinator {
             maxTokens: options.maxTokens,
           ),
         );
+      }
+      await _emit(
+        onEvent,
+        const ToolRunEvent(ToolRunEventType.toolCallPending),
+      );
       return _Generation.turn(
         await service.generateToolTurn(
           context,
