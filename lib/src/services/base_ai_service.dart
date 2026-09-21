@@ -413,6 +413,8 @@ abstract class BaseStreamingAiService extends AiService
     required String model,
     required List<ToolDefinition> tools,
     required FutureOr<void> Function(String text) onText,
+    FutureOr<void> Function(String text)? onThinking,
+    FutureOr<void> Function()? onToolCallStarted,
     CancelToken? cancelToken,
     ToolChoice toolChoice = const ToolChoice.auto(),
     double temperature = 0.6,
@@ -424,6 +426,7 @@ abstract class BaseStreamingAiService extends AiService
       );
     }
     ToolValidator.validateDefinitions(tools);
+    resetStreamingState();
     final messages = switch (context) {
       MessagesContext(:final messages) => messages,
     };
@@ -454,6 +457,7 @@ abstract class BaseStreamingAiService extends AiService
     int? outputTokens;
     var sawSsePayload = false;
     var sawDone = false;
+    var announcedToolCall = false;
     final bytes = response.data.stream as Stream<List<int>>;
     await for (final line
         in bytes
@@ -490,10 +494,30 @@ abstract class BaseStreamingAiService extends AiService
       if (reason is String) stopReason = reason;
       final delta = choice['delta'];
       if (delta is! Map) continue;
+      final reasoningContent =
+          delta['reasoning_content'] as String? ??
+          delta['reasoning'] as String? ??
+          delta['thinking'] as String?;
+      if (reasoningContent != null && reasoningContent.isNotEmpty) {
+        await onThinking?.call(reasoningContent);
+      }
       final content = _extractContentText(delta['content']);
       if (content.isNotEmpty) {
-        text.write(content);
-        await onText(content);
+        await for (final parsed in parseThinkingTokens(content, text)) {
+          final sanitized = _sanitizeChunk(parsed, flush: false);
+          if (sanitized == null) continue;
+          if (sanitized.type == ChunkType.thinking) {
+            final thinking = sanitized.thinkingContent;
+            if (thinking != null && thinking.isNotEmpty) {
+              await onThinking?.call(thinking);
+            }
+          } else {
+            final visibleText = sanitized.textContent;
+            if (visibleText != null && visibleText.isNotEmpty) {
+              await onText(visibleText);
+            }
+          }
+        }
       }
       final rawCalls = delta['tool_calls'];
       if (rawCalls == null) continue;
@@ -501,6 +525,10 @@ abstract class BaseStreamingAiService extends AiService
         throw const MalformedProviderResponseFailure(
           'Streamed tool calls must be a list.',
         );
+      }
+      if (rawCalls.isNotEmpty && !announcedToolCall) {
+        announcedToolCall = true;
+        await onToolCallStarted?.call();
       }
       for (var position = 0; position < rawCalls.length; position++) {
         final rawCall = rawCalls[position];
@@ -548,6 +576,40 @@ abstract class BaseStreamingAiService extends AiService
           call.arguments.write(arguments);
         }
       }
+    }
+    await for (final pending in _flushAutoDetectProbe(text)) {
+      final sanitized = _sanitizeChunk(pending, flush: false);
+      if (sanitized == null) continue;
+      if (sanitized.type == ChunkType.thinking) {
+        final thinking = sanitized.thinkingContent;
+        if (thinking != null && thinking.isNotEmpty) {
+          await onThinking?.call(thinking);
+        }
+      } else {
+        final visibleText = sanitized.textContent;
+        if (visibleText != null && visibleText.isNotEmpty) {
+          await onText(visibleText);
+        }
+      }
+    }
+    await for (final pending in _thinkingParser.flushRemaining(text)) {
+      final sanitized = _sanitizeChunk(pending, flush: false);
+      if (sanitized == null) continue;
+      if (sanitized.type == ChunkType.thinking) {
+        final thinking = sanitized.thinkingContent;
+        if (thinking != null && thinking.isNotEmpty) {
+          await onThinking?.call(thinking);
+        }
+      } else {
+        final visibleText = sanitized.textContent;
+        if (visibleText != null && visibleText.isNotEmpty) {
+          await onText(visibleText);
+        }
+      }
+    }
+    final trailingText = _sanitizeStreamTextChunk('', flush: true);
+    if (trailingText.isNotEmpty) {
+      await onText(trailingText);
     }
     if (!sawSsePayload) {
       throw const MalformedProviderResponseFailure(
@@ -600,7 +662,7 @@ abstract class BaseStreamingAiService extends AiService
       }
     }
     return ToolTurn(
-      text: text.toString(),
+      text: _stripSpecialEndTokens(text.toString()),
       toolCalls: completeCalls,
       stopReason: stopReason,
       inputTokens: inputTokens,

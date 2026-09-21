@@ -9,7 +9,8 @@ import '../tool_capabilities.dart';
 
 class OpenRouterService extends BaseStreamingAiService {
   @override
-  ToolCapabilities get toolCapabilities => ToolCapabilities.openAiCompatible;
+  ToolCapabilities get toolCapabilities =>
+      ToolCapabilities.openAiCompatibleStreaming;
   OpenRouterService({
     String? baseUrl,
     required String apiKey,

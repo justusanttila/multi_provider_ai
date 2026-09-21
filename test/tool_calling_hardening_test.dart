@@ -94,6 +94,59 @@ class _FailingToolService implements AiService, ToolCapabilitiesProvider {
   }) async => throw error;
 }
 
+class _StreamingScriptedService extends BaseStreamingAiService {
+  _StreamingScriptedService()
+    : super(Dio(BaseOptions(baseUrl: 'https://example.invalid')));
+
+  var turn = 0;
+
+  @override
+  ToolCapabilities get toolCapabilities =>
+      ToolCapabilities.openAiCompatibleStreaming;
+
+  @override
+  Map<String, dynamic> buildRequestPayload({
+    required List<ChatMessage> messages,
+    required String model,
+    required double temperature,
+    required int maxTokens,
+    required bool stream,
+  }) => const {};
+
+  @override
+  Future<ToolTurn> generateToolTurnStreamWithOptions(
+    AIContextResult context, {
+    required String model,
+    required List<ToolDefinition> tools,
+    required FutureOr<void> Function(String text) onText,
+    FutureOr<void> Function(String text)? onThinking,
+    FutureOr<void> Function()? onToolCallStarted,
+    CancelToken? cancelToken,
+    ToolChoice toolChoice = const ToolChoice.auto(),
+    double temperature = 0.6,
+    int maxTokens = 4096,
+  }) async {
+    turn++;
+    if (turn == 1) {
+      await onThinking?.call('Considering the options');
+      await onText('Before the card.');
+      await onToolCallStarted?.call();
+      return ToolTurn(
+        text: 'Before the card.',
+        toolCalls: [
+          ToolCall(
+            id: 'streamed-card',
+            name: 'weather',
+            arguments: {'city': 'Helsinki'},
+          ),
+        ],
+      );
+    }
+    await onText('After the card.');
+    return ToolTurn(text: 'After the card.');
+  }
+}
+
 void main() {
   final schema = <String, dynamic>{
     'type': 'object',
@@ -113,6 +166,92 @@ void main() {
     description: 'Gets weather',
     inputSchema: schema,
   );
+
+  test(
+    'coordinator retries empty provider turns with a corrective prompt',
+    () async {
+      final service = _ScriptedService([
+        ToolTurn(stopReason: 'stop', outputTokens: 8192),
+        ToolTurn(),
+        ToolTurn(
+          toolCalls: [
+            ToolCall(
+              id: 'save',
+              name: 'weather',
+              arguments: {'city': 'Helsinki'},
+            ),
+          ],
+        ),
+      ]);
+      final coordinator = ToolCoordinator(
+        service: service,
+        tools: [
+          RegisteredTool(
+            definition: definition(),
+            terminalOnSuccess: true,
+            handler: (call, {cancelToken}) async =>
+                ToolResult(toolCallId: call.id, content: 'saved'),
+          ),
+        ],
+        options: const ToolRunOptions(maxRounds: 3, maxEmptyTurnRetries: 2),
+      );
+
+      final outcome = await coordinator.run(
+        MessagesContext([ChatMessage(content: 'Weather?', role: 'user')]),
+        model: 'test',
+      );
+
+      expect(outcome.isComplete, isTrue);
+      expect(outcome.rounds, 3);
+      expect(service.requests, hasLength(3));
+      expect(
+        service.requests[1].last.content,
+        allOf(contains('previous response was empty'), contains('weather')),
+      );
+    },
+  );
+
+  test('exhausted empty turns include provider diagnostics', () async {
+    final service = _ScriptedService([
+      ToolTurn(),
+      ToolTurn(),
+      ToolTurn(stopReason: 'length', inputTokens: 24000, outputTokens: 8192),
+    ]);
+    final coordinator = ToolCoordinator(
+      service: service,
+      tools: [
+        RegisteredTool(
+          definition: definition(),
+          handler: (call, {cancelToken}) async =>
+              ToolResult(toolCallId: call.id, content: 'unused'),
+        ),
+      ],
+      options: const ToolRunOptions(maxRounds: 3, maxEmptyTurnRetries: 2),
+    );
+
+    final outcome = await coordinator.run(
+      MessagesContext([ChatMessage(content: 'Weather?', role: 'user')]),
+      model: 'test',
+    );
+
+    expect(outcome.failure, isA<MalformedProviderResponseFailure>());
+    expect(
+      outcome.failure!.message,
+      allOf(
+        contains('3 successful responses'),
+        contains('stop reason: length'),
+        contains('output tokens: 8192'),
+        contains('hidden reasoning'),
+      ),
+    );
+    expect(outcome.failure!.context, {
+      'attempts': '3',
+      'stopReason': 'length',
+      'inputTokens': '24000',
+      'outputTokens': '8192',
+      'expectedTools': 'weather',
+    });
+  });
 
   test('provider rejection includes safe HTTP diagnostics', () async {
     final request = RequestOptions(path: '/chat/completions');
@@ -678,6 +817,48 @@ void main() {
     expect(modelTurn.turn?.outputTokens, 4);
     expect(outcome.finalText, 'Hello');
   });
+
+  test(
+    'streamed tool turns expose thinking and prose before tool execution',
+    () async {
+      final events = <ToolRunEvent>[];
+      final outcome =
+          await ToolCoordinator(
+            service: _StreamingScriptedService(),
+            tools: [
+              RegisteredTool(
+                definition: definition(),
+                handler: (call, {cancelToken}) async =>
+                    ToolResult(toolCallId: call.id, content: 'Sunny'),
+              ),
+            ],
+          ).run(
+            MessagesContext([ChatMessage(content: 'Plan it', role: 'user')]),
+            model: 'test',
+            onEvent: events.add,
+          );
+
+      final thinkingIndex = events.indexWhere(
+        (event) => event.type == ToolRunEventType.assistantThinking,
+      );
+      final firstTextIndex = events.indexWhere(
+        (event) =>
+            event.type == ToolRunEventType.assistantText && event.turn == null,
+      );
+      final proposedIndex = events.indexWhere(
+        (event) => event.type == ToolRunEventType.proposedCall,
+      );
+      final toolStreamingIndex = events.indexWhere(
+        (event) => event.type == ToolRunEventType.toolCallStreaming,
+      );
+
+      expect(thinkingIndex, greaterThanOrEqualTo(0));
+      expect(firstTextIndex, greaterThan(thinkingIndex));
+      expect(toolStreamingIndex, greaterThan(firstTextIndex));
+      expect(proposedIndex, greaterThan(toolStreamingIndex));
+      expect(outcome.finalText, 'After the card.');
+    },
+  );
 
   test('value-object hashing is independent of JSON map insertion order', () {
     final first = ToolCall(

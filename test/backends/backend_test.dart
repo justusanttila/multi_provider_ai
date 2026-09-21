@@ -225,6 +225,7 @@ void main() {
         service.dio.options.baseUrl,
         equals('https://openrouter.ai/api/v1'),
       );
+      expect(service.toolCapabilities.streamingToolCalls, isTrue);
     });
 
     test('constructor sets HTTP-Referer and X-Title headers', () {

@@ -49,11 +49,13 @@ class ToolRunOptions {
     this.parallelExecution = true,
     this.temperature = 0.6,
     this.maxTokens = 4096,
+    this.maxEmptyTurnRetries = 0,
   }) : assert(maxRounds > 0),
        assert(maxCallsPerTurn > 0),
        assert(maxTotalCalls > 0),
        assert(maxArgumentBytes > 0),
-       assert(maxResultBytes > 0);
+       assert(maxResultBytes > 0),
+       assert(maxEmptyTurnRetries >= 0);
 
   final int maxRounds;
   final int maxCallsPerTurn;
@@ -66,11 +68,17 @@ class ToolRunOptions {
   final bool parallelExecution;
   final double temperature;
   final int maxTokens;
+
+  /// Number of times a parsed provider response containing neither assistant
+  /// text nor tool calls may be retried.
+  final int maxEmptyTurnRetries;
 }
 
 enum ToolRunEventType {
   modelTurn,
+  assistantThinking,
   assistantText,
+  toolCallStreaming,
   proposedCall,
   awaitingApproval,
   executing,
@@ -93,6 +101,9 @@ class ToolRunEvent {
   final ToolRunEventType type;
 
   /// Present on [ToolRunEventType.assistantText].
+  ///
+  /// Thinking events use this field too, but callers should treat their
+  /// contents as transient status rather than assistant response text.
   final String? text;
 
   /// Present on [ToolRunEventType.modelTurn] after a complete provider turn
@@ -435,6 +446,7 @@ class ToolCoordinator {
       );
     var rounds = initialRounds;
     var callsUsed = initialCallsUsed;
+    var emptyTurnRetries = 0;
     while (rounds < options.maxRounds) {
       if (cancelToken?.isCancelled == true)
         return _cancelled(messages, rounds, callsUsed, onEvent);
@@ -463,16 +475,51 @@ class ToolCoordinator {
             turn: turn,
           ),
         );
-      if (turn.text.isEmpty && turn.toolCalls.isEmpty)
+      if (turn.text.isEmpty && turn.toolCalls.isEmpty) {
+        if (emptyTurnRetries < options.maxEmptyTurnRetries &&
+            rounds < options.maxRounds) {
+          emptyTurnRetries++;
+          messages.add(
+            ChatMessage(
+              role: 'user',
+              content:
+                  'Your previous response was empty: it contained neither text nor a tool call. '
+                  'Respond now by calling exactly one of the available tools '
+                  '(${tools.map((tool) => tool.definition.name).join(', ')}).',
+            ),
+          );
+          continue;
+        }
+        final attempts = emptyTurnRetries + 1;
+        final stopReason = turn.stopReason?.trim();
+        final reportedStopReason = stopReason == null || stopReason.isEmpty
+            ? 'not reported'
+            : stopReason;
+        final reportedOutputTokens =
+            turn.outputTokens?.toString() ?? 'not reported';
         return _failed(
           messages,
-          const MalformedProviderResponseFailure(
-            'Provider returned an empty successful tool turn.',
+          MalformedProviderResponseFailure(
+            'The provider returned $attempts successful response${attempts == 1 ? '' : 's'} '
+            'with neither text nor a tool call. Last stop reason: '
+            '$reportedStopReason; output tokens: $reportedOutputTokens. This '
+            'usually means the model exhausted its output budget on hidden '
+            'reasoning or the provider dropped the tool-call payload.',
+            context: {
+              'attempts': '$attempts',
+              'stopReason': reportedStopReason,
+              'inputTokens': turn.inputTokens?.toString() ?? 'not reported',
+              'outputTokens': reportedOutputTokens,
+              'expectedTools': tools
+                  .map((tool) => tool.definition.name)
+                  .join(','),
+            },
           ),
           rounds,
           callsUsed,
           onEvent,
         );
+      }
       messages.add(
         ChatMessage(
           content: turn.text,
@@ -603,7 +650,7 @@ class ToolCoordinator {
       final context = MessagesContext(messages);
       if (service is BaseStreamingAiService &&
           service.toolCapabilities.streamingToolCalls) {
-        var emittedAssistantText = false;
+        var emittedVisibleOutput = false;
         final streamingService = service as BaseStreamingAiService;
         try {
           return _Generation.turn(
@@ -615,11 +662,24 @@ class ToolCoordinator {
               toolChoice: toolChoice,
               temperature: options.temperature,
               maxTokens: options.maxTokens,
+              onThinking: (text) async {
+                if (text.isNotEmpty) emittedVisibleOutput = true;
+                await _emit(
+                  onEvent,
+                  ToolRunEvent(ToolRunEventType.assistantThinking, text: text),
+                );
+              },
               onText: (text) async {
-                if (text.isNotEmpty) emittedAssistantText = true;
+                if (text.isNotEmpty) emittedVisibleOutput = true;
                 await _emit(
                   onEvent,
                   ToolRunEvent(ToolRunEventType.assistantText, text: text),
+                );
+              },
+              onToolCallStarted: () async {
+                await _emit(
+                  onEvent,
+                  const ToolRunEvent(ToolRunEventType.toolCallStreaming),
                 );
               },
             ),
@@ -629,7 +689,7 @@ class ToolCoordinator {
           // deltas. Before any text is visible (and before a tool can run),
           // retry the same model request without streaming. Once text has
           // been emitted, retrying could duplicate visible assistant output.
-          if (emittedAssistantText || cancelToken?.isCancelled == true) {
+          if (emittedVisibleOutput || cancelToken?.isCancelled == true) {
             rethrow;
           }
           return _Generation.turn(
