@@ -1041,6 +1041,37 @@ void main() {
     expect(recovered.finalText, 'Model saw the error');
     expect(handlerService.requests[1].last.toolResultIsError, isTrue);
 
+    final actionableService = _ScriptedService([
+      ToolTurn(
+        toolCalls: [
+          ToolCall(
+            id: 'invalid-alias',
+            name: 'weather',
+            arguments: {'city': 'Helsinki'},
+          ),
+        ],
+      ),
+      ToolTurn(text: 'Corrected the call'),
+    ]);
+    await ToolCoordinator(
+      service: actionableService,
+      tools: [
+        RegisteredTool(
+          definition: definition(),
+          handler: (call, {cancelToken}) async =>
+              throw const ToolHandlerFailure('Unknown scene alias s9.'),
+        ),
+      ],
+    ).run(
+      MessagesContext([ChatMessage(content: 'Hi', role: 'user')]),
+      model: 'test',
+    );
+    expect(
+      actionableService.requests[1].last.content,
+      'Unknown scene alias s9.',
+    );
+    expect(actionableService.requests[1].last.toolResultIsError, isTrue);
+
     final limitService = _ScriptedService([
       ToolTurn(
         toolCalls: [

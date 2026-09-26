@@ -274,7 +274,9 @@ class ToolCoordinator {
     required this.service,
     required List<RegisteredTool> tools,
     this.options = const ToolRunOptions(),
+    bool autoApproveRequiredTools = false,
   }) : tools = List.unmodifiable(List<RegisteredTool>.from(tools)) {
+    _autoApproveRequiredTools = autoApproveRequiredTools;
     ToolValidator.validateDefinitions(
       this.tools.map((tool) => tool.definition).toList(),
     );
@@ -289,6 +291,11 @@ class ToolCoordinator {
   final AiService service;
   final List<RegisteredTool> tools;
   final ToolRunOptions options;
+  late bool _autoApproveRequiredTools;
+
+  void setAutoApproveRequiredTools(bool enabled) {
+    _autoApproveRequiredTools = enabled;
+  }
 
   Future<ToolRunOutcome> run(
     AIContextResult context, {
@@ -891,7 +898,8 @@ class ToolCoordinator {
             result: error,
           ),
         );
-      else if (registered!.policy == ToolExecutionPolicy.requiresApproval)
+      else if (registered!.policy == ToolExecutionPolicy.requiresApproval &&
+          !_autoApproveRequiredTools)
         batch.add(
           PendingToolCall(
             call: call,
@@ -989,6 +997,15 @@ class ToolCoordinator {
         );
       } on ToolRunCancelledFailure {
         return cancelledItem(item, registered, executionStarted: true);
+      } on ToolFailure catch (failure) {
+        return item.copyWith(
+          state: ToolCallExecutionState.completed,
+          result: ToolResult(
+            toolCallId: item.call.id,
+            content: failure.message,
+            isError: true,
+          ),
+        );
       } catch (_) {
         if (cancelToken?.isCancelled == true)
           return cancelledItem(item, registered, executionStarted: true);
