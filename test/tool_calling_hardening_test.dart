@@ -5,9 +5,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:multi_provider_ai/multi_provider_ai.dart';
 
 class _ScriptedService implements AiService, ToolCapabilitiesProvider {
-  _ScriptedService(this.turns);
+  _ScriptedService(this.turns, {List<ToolFailure> failures = const []})
+    : failures = [...failures];
 
   final List<ToolTurn> turns;
+
+  /// Thrown, in order, by the first requests before any [turns] are returned.
+  final List<ToolFailure> failures;
   final List<List<ChatMessage>> requests = [];
 
   @override
@@ -47,6 +51,7 @@ class _ScriptedService implements AiService, ToolCapabilitiesProvider {
     String type = 'unknown',
   }) async {
     requests.add(List<ChatMessage>.from((context as MessagesContext).messages));
+    if (failures.isNotEmpty) throw failures.removeAt(0);
     return turns.removeAt(0);
   }
 }
@@ -255,6 +260,97 @@ void main() {
       );
     },
   );
+
+  test(
+    'truncated tool arguments are retried with a note to the model',
+    () async {
+      const truncated = MalformedToolArgumentsFailure(
+        'The response hit the output token limit.',
+        context: {
+          'tool': 'weather',
+          'stopReason': 'length',
+          'arguments': '{"ci',
+        },
+      );
+      final service = _ScriptedService(
+        [
+          ToolTurn(
+            toolCalls: [
+              ToolCall(id: 'c1', name: 'weather', arguments: {'city': 'Oslo'}),
+            ],
+          ),
+        ],
+        failures: [truncated],
+      );
+      final events = <ToolRunEvent>[];
+      final coordinator = ToolCoordinator(
+        service: service,
+        tools: [
+          RegisteredTool(
+            definition: definition(),
+            terminalOnSuccess: true,
+            handler: (call, {cancelToken}) async =>
+                ToolResult(toolCallId: call.id, content: 'sunny'),
+          ),
+        ],
+        options: const ToolRunOptions(
+          maxRounds: 3,
+          maxInvalidArgumentRetries: 1,
+        ),
+      );
+
+      final outcome = await coordinator.run(
+        MessagesContext([ChatMessage(content: 'Weather?', role: 'user')]),
+        model: 'test',
+        onEvent: events.add,
+      );
+
+      expect(outcome.isComplete, isTrue);
+      expect(service.requests, hasLength(2));
+      expect(
+        service.requests[1].last.content,
+        allOf(
+          contains('weather call was discarded'),
+          contains('ran out of output tokens'),
+        ),
+      );
+      final retry = events.singleWhere(
+        (event) => event.type == ToolRunEventType.toolCallRetry,
+      );
+      expect(retry.failure!.context['arguments'], '{"ci');
+    },
+  );
+
+  test('invalid tool arguments fail once retries are exhausted', () async {
+    const invalid = MalformedToolArgumentsFailure(
+      'Streamed weather arguments are not valid JSON.',
+      context: {'tool': 'weather', 'stopReason': 'tool_calls'},
+    );
+    final service = _ScriptedService(const [], failures: [invalid, invalid]);
+    final coordinator = ToolCoordinator(
+      service: service,
+      tools: [
+        RegisteredTool(
+          definition: definition(),
+          handler: (call, {cancelToken}) async =>
+              ToolResult(toolCallId: call.id, content: 'unused'),
+        ),
+      ],
+      options: const ToolRunOptions(maxRounds: 4, maxInvalidArgumentRetries: 1),
+    );
+
+    final outcome = await coordinator.run(
+      MessagesContext([ChatMessage(content: 'Weather?', role: 'user')]),
+      model: 'test',
+    );
+
+    expect(outcome.failure, same(invalid));
+    expect(service.requests, hasLength(2));
+    expect(
+      service.requests[1].last.content,
+      contains('not a valid JSON object'),
+    );
+  });
 
   test('exhausted empty turns include provider diagnostics', () async {
     final service = _ScriptedService([

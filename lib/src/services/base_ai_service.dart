@@ -311,8 +311,19 @@ abstract class BaseStreamingAiService extends AiService
       } on ToolFormatException catch (error) {
         throw MalformedProviderResponseFailure(error.message);
       } on FormatException {
-        throw const MalformedToolArgumentsFailure(
-          'Tool arguments are not valid JSON.',
+        final finishReason = choice['finish_reason'];
+        final name = function['name'];
+        throw MalformedToolArgumentsFailure(
+          finishReason == 'length'
+              ? 'The response hit the output token limit while writing the $name arguments, so they are incomplete JSON.'
+              : 'Tool arguments for $name are not valid JSON '
+                    '(stop reason: ${finishReason ?? 'not reported'}).',
+          context: {
+            'tool': '$name',
+            'stopReason': '${finishReason ?? 'not reported'}',
+            'argumentChars': '${rawArguments.length}',
+            'arguments': _clipArguments(rawArguments),
+          },
         );
       }
     }
@@ -621,6 +632,17 @@ abstract class BaseStreamingAiService extends AiService
         'The streamed tool response ended before a terminal event.',
       );
     }
+    // A `length` stop cuts the arguments mid-JSON; say so, since the fix
+    // (a larger output budget or a smaller call) differs from a model that
+    // wrote bad JSON.
+    final truncated = stopReason == 'length';
+    Map<String, String> argumentsContext(String? name, String encoded) => {
+      'tool': name ?? 'unknown',
+      'stopReason': stopReason ?? 'not reported',
+      'outputTokens': outputTokens?.toString() ?? 'not reported',
+      'argumentChars': '${encoded.length}',
+      'arguments': _clipArguments(encoded),
+    };
     final completeCalls = <ToolCall>[];
     final sortedCalls = calls.entries.toList()
       ..sort((left, right) => left.key.compareTo(right.key));
@@ -629,9 +651,18 @@ abstract class BaseStreamingAiService extends AiService
       final id = call.id;
       final name = call.name;
       final encodedArguments = call.arguments.toString();
-      if (id == null || name == null || encodedArguments.isEmpty) {
-        throw const MalformedProviderResponseFailure(
+      if (id == null || name == null) {
+        throw MalformedProviderResponseFailure(
           'A streamed tool call ended before it was complete.',
+          context: argumentsContext(name, encodedArguments),
+        );
+      }
+      if (encodedArguments.isEmpty) {
+        throw MalformedToolArgumentsFailure(
+          truncated
+              ? 'The response hit the output token limit before the $name arguments were written.'
+              : 'The $name tool call had no arguments.',
+          context: argumentsContext(name, encodedArguments),
         );
       }
       if (utf8.encode(encodedArguments).length > 64 * 1024) {
@@ -656,8 +687,13 @@ abstract class BaseStreamingAiService extends AiService
       } on ToolFailure {
         rethrow;
       } on FormatException {
-        throw const MalformedToolArgumentsFailure(
-          'Streamed tool arguments are not valid JSON.',
+        throw MalformedToolArgumentsFailure(
+          truncated
+              ? 'The response hit the output token limit while writing the $name arguments '
+                    '(${outputTokens ?? 'unknown'} output tokens), so they are incomplete JSON.'
+              : 'Streamed $name arguments are not valid JSON '
+                    '(stop reason: ${stopReason ?? 'not reported'}).',
+          context: argumentsContext(name, encodedArguments),
         );
       }
     }
@@ -1113,3 +1149,12 @@ int? _usageToken(Map<dynamic, dynamic> usage, List<String> keys) {
   }
   return null;
 }
+
+/// Keeps failed tool arguments loggable: the start shows which call it was,
+/// the end shows where the JSON broke.
+String _clipArguments(String arguments, {int keep = 4000}) =>
+    arguments.length <= keep * 2
+    ? arguments
+    : '${arguments.substring(0, keep)}'
+          '\n… ${arguments.length - keep * 2} chars omitted …\n'
+          '${arguments.substring(arguments.length - keep)}';
