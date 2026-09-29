@@ -50,12 +50,14 @@ class ToolRunOptions {
     this.temperature = 0.6,
     this.maxTokens = 4096,
     this.maxEmptyTurnRetries = 0,
+    this.maxInvalidArgumentRetries = 0,
   }) : assert(maxRounds > 0),
        assert(maxCallsPerTurn > 0),
        assert(maxTotalCalls > 0),
        assert(maxArgumentBytes > 0),
        assert(maxResultBytes > 0),
-       assert(maxEmptyTurnRetries >= 0);
+       assert(maxEmptyTurnRetries >= 0),
+       assert(maxInvalidArgumentRetries >= 0);
 
   final int maxRounds;
   final int maxCallsPerTurn;
@@ -72,6 +74,11 @@ class ToolRunOptions {
   /// Number of times a parsed provider response containing neither assistant
   /// text nor tool calls may be retried.
   final int maxEmptyTurnRetries;
+
+  /// Number of times a response whose tool-call arguments are not a complete
+  /// JSON object may be retried, with a note to the model saying what went
+  /// wrong. The broken call is discarded, so nothing has run.
+  final int maxInvalidArgumentRetries;
 }
 
 enum ToolRunEventType {
@@ -87,6 +94,11 @@ enum ToolRunEventType {
   /// A provider advertised streamed tool calls, but its streamed response
   /// could not be used and the request is being retried without streaming.
   toolCallFallback,
+
+  /// A tool call's arguments were not a complete JSON object, so the call was
+  /// discarded and the model is being asked to try again. [ToolRunEvent.failure]
+  /// says why, with the raw arguments in its context.
+  toolCallRetry,
   proposedCall,
   awaitingApproval,
   executing,
@@ -462,6 +474,7 @@ class ToolCoordinator {
     var rounds = initialRounds;
     var callsUsed = initialCallsUsed;
     var emptyTurnRetries = 0;
+    var invalidArgumentRetries = 0;
     while (rounds < options.maxRounds) {
       if (cancelToken?.isCancelled == true)
         return _cancelled(messages, rounds, callsUsed, onEvent);
@@ -474,6 +487,22 @@ class ToolCoordinator {
         rounds,
         callsUsed,
       );
+      if (generated.invalidArguments case final failure?) {
+        rounds++;
+        if (invalidArgumentRetries < options.maxInvalidArgumentRetries &&
+            rounds < options.maxRounds) {
+          invalidArgumentRetries++;
+          await _emit(
+            onEvent,
+            ToolRunEvent(ToolRunEventType.toolCallRetry, failure: failure),
+          );
+          messages.add(
+            ChatMessage(role: 'user', content: _invalidArgumentsNote(failure)),
+          );
+          continue;
+        }
+        return _failed(messages, failure, rounds, callsUsed, onEvent);
+      }
       if (generated.outcome != null) return generated.outcome!;
       final turn = generated.turn!;
       rounds++;
@@ -699,6 +728,10 @@ class ToolCoordinator {
               },
             ),
           );
+        } on MalformedToolArgumentsFailure {
+          // The stream worked; the model's arguments did not. Retrying
+          // without streaming would not help, so let the caller decide.
+          rethrow;
         } catch (_) {
           // Some OpenAI-compatible servers accept tools but reject SSE tool
           // deltas. Before any text is visible (and before a tool can run),
@@ -788,6 +821,8 @@ class ToolCoordinator {
           onEvent,
         ),
       );
+    } on MalformedToolArgumentsFailure catch (failure) {
+      return _Generation.invalidArguments(failure);
     } on ToolFailure catch (failure) {
       return _Generation.outcome(
         await _failed(messages, failure, rounds, callsUsed, onEvent),
@@ -1127,8 +1162,23 @@ class _BatchExecution {
 }
 
 class _Generation {
-  const _Generation.turn(this.turn) : outcome = null;
-  const _Generation.outcome(this.outcome) : turn = null;
+  const _Generation.turn(this.turn) : outcome = null, invalidArguments = null;
+  const _Generation.outcome(this.outcome)
+    : turn = null,
+      invalidArguments = null;
+  const _Generation.invalidArguments(this.invalidArguments)
+    : turn = null,
+      outcome = null;
   final ToolTurn? turn;
   final ToolRunOutcome? outcome;
+  final MalformedToolArgumentsFailure? invalidArguments;
+}
+
+String _invalidArgumentsNote(MalformedToolArgumentsFailure failure) {
+  final tool = failure.context['tool'];
+  final call = tool == null || tool == 'unknown' ? 'tool call' : '$tool call';
+  final truncated = failure.context['stopReason'] == 'length';
+  return 'Your previous $call was discarded and did nothing: '
+      '${truncated ? 'the response ran out of output tokens before its arguments were complete. Keep reasoning brief and split large changes into several smaller calls.' : 'its arguments were not a valid JSON object. Escape quotes, backslashes and newlines inside strings.'} '
+      'Call the tool again with complete, valid JSON arguments.';
 }
