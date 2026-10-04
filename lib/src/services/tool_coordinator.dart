@@ -591,19 +591,24 @@ class ToolCoordinator {
           callsUsed,
           onEvent,
         );
-      if (turn.toolCalls.length > 1 &&
-          !service.toolCapabilities.parallelToolCalls)
-        return _failed(
-          messages,
-          const UnsupportedToolCapabilityFailure(
-            'This backend does not advertise parallel tool calls.',
-          ),
-          rounds,
-          callsUsed,
-          onEvent,
-        );
-      if (turn.toolCalls.length > options.maxCallsPerTurn ||
-          callsUsed + turn.toolCalls.length > options.maxTotalCalls)
+      // The turn was usable: a later malformed one gets its own retries.
+      invalidArgumentRetries = 0;
+      emptyTurnRetries = 0;
+      // More calls in one turn than the backend or the options allow: the
+      // first ones run, the rest are answered with an error the model can
+      // act on, rather than ending the run.
+      final parallel = service.toolCapabilities.parallelToolCalls;
+      final perTurn = parallel ? options.maxCallsPerTurn : 1;
+      final refused = <String, String>{
+        for (final call in turn.toolCalls.skip(perTurn))
+          call.id: parallel
+              ? 'Not run: at most $perTurn tool calls per response are '
+                    'allowed. Call it again in a later response.'
+              : 'Not run: only one tool call per response is supported. '
+                    'Call it again on its own.',
+      };
+      final running = turn.toolCalls.length - refused.length;
+      if (callsUsed + running > options.maxTotalCalls)
         return _failed(
           messages,
           const ToolLimitExceededFailure(
@@ -613,11 +618,12 @@ class ToolCoordinator {
           callsUsed,
           onEvent,
         );
-      callsUsed += turn.toolCalls.length;
+      callsUsed += running;
       final batch = await _prepareBatch(
         turn.toolCalls,
         messages.take(messages.length - 1),
         onEvent,
+        refused: refused,
       );
       final executed = await _executeReady(
         batch,
@@ -876,11 +882,15 @@ class ToolCoordinator {
         : '${normalized.substring(0, maxLength)}…';
   }
 
+  /// The calls of one turn, ready to run, waiting for approval, or already
+  /// answered with an error; a call in [refused] is answered with its
+  /// message.
   Future<List<PendingToolCall>> _prepareBatch(
     List<ToolCall> calls,
     Iterable<ChatMessage> prior,
-    ToolRunEventListener? onEvent,
-  ) async {
+    ToolRunEventListener? onEvent, {
+    Map<String, String> refused = const {},
+  }) async {
     final seen = <String>{};
     final batch = <PendingToolCall>[];
     for (final call in calls) {
@@ -890,7 +900,13 @@ class ToolCoordinator {
       );
       ToolResult? error;
       final registered = _registered(call.name);
-      if (!seen.add(call.id) || _historyContainsCallId(prior, call.id))
+      if (refused[call.id] case final message?)
+        error = ToolResult(
+          toolCallId: call.id,
+          content: message,
+          isError: true,
+        );
+      else if (!seen.add(call.id) || _historyContainsCallId(prior, call.id))
         error = ToolResult(
           toolCallId: call.id,
           content: 'Duplicate tool call ID.',
