@@ -56,6 +56,27 @@ class _ScriptedService implements AiService, ToolCapabilitiesProvider {
   }
 }
 
+/// Answers each request with the next step: a turn, or a failure thrown.
+class _SequenceService extends _ScriptedService {
+  _SequenceService(this.steps) : super(const []);
+
+  final List<Object> steps;
+
+  @override
+  Future<ToolTurn> generateToolTurn(
+    AIContextResult context, {
+    required String model,
+    required List<ToolDefinition> tools,
+    CancelToken? cancelToken,
+    String type = 'unknown',
+  }) async {
+    requests.add(List<ChatMessage>.from((context as MessagesContext).messages));
+    final step = steps.removeAt(0);
+    if (step is ToolFailure) throw step;
+    return step as ToolTurn;
+  }
+}
+
 class _FailingToolService implements AiService, ToolCapabilitiesProvider {
   _FailingToolService(this.error);
 
@@ -351,6 +372,49 @@ void main() {
       contains('not a valid JSON object'),
     );
   });
+
+  test(
+    'a usable turn gives later invalid arguments their retries again',
+    () async {
+      const invalid = MalformedToolArgumentsFailure(
+        'Streamed weather arguments are not valid JSON.',
+        context: {'tool': 'weather', 'stopReason': 'tool_calls'},
+      );
+      ToolTurn call(String id) => ToolTurn(
+        toolCalls: [
+          ToolCall(id: id, name: 'weather', arguments: {'city': 'Oslo'}),
+        ],
+      );
+      final service = _SequenceService([
+        invalid,
+        call('c1'),
+        invalid,
+        call('c2'),
+        ToolTurn(text: 'Done'),
+      ]);
+      final outcome =
+          await ToolCoordinator(
+            service: service,
+            tools: [
+              RegisteredTool(
+                definition: definition(),
+                handler: (call, {cancelToken}) async =>
+                    ToolResult(toolCallId: call.id, content: 'sunny'),
+              ),
+            ],
+            options: const ToolRunOptions(
+              maxRounds: 8,
+              maxInvalidArgumentRetries: 1,
+            ),
+          ).run(
+            MessagesContext([ChatMessage(content: 'Weather?', role: 'user')]),
+            model: 'test',
+          );
+
+      expect(outcome.failure, isNull);
+      expect(outcome.finalText, 'Done');
+    },
+  );
 
   test('exhausted empty turns include provider diagnostics', () async {
     final service = _ScriptedService([
@@ -1175,6 +1239,7 @@ void main() {
           ToolCall(id: 'two', name: 'weather', arguments: {'city': 'Helsinki'}),
         ],
       ),
+      ToolTurn(text: 'Called them one at a time'),
     ]);
     final limited =
         await ToolCoordinator(
@@ -1191,7 +1256,17 @@ void main() {
           MessagesContext([ChatMessage(content: 'Hi', role: 'user')]),
           model: 'test',
         );
-    expect(limited.failure, isA<ToolLimitExceededFailure>());
+    // The call past the limit is answered with an error, and the run goes
+    // on so the model can call it again.
+    expect(limited.failure, isNull);
+    expect(limited.finalText, 'Called them one at a time');
+    final results = limitService.requests[1].where(
+      (message) => message.role == 'tool',
+    );
+    expect(results.firstWhere((m) => m.toolCallId == 'one').content, 'unused');
+    final refused = results.firstWhere((m) => m.toolCallId == 'two');
+    expect(refused.toolResultIsError, isTrue);
+    expect(refused.content, contains('at most 1'));
   });
 
   test(
