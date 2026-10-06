@@ -251,45 +251,32 @@ class BedrockService extends BaseStreamingAiService {
 
   @override
   Future<List<String>> fetchModels() async {
-    try {
-      final controlDio = Dio(
-        BaseOptions(
-          baseUrl: _controlPlaneBaseUrl(),
-          headers: Map<String, dynamic>.from(dio.options.headers),
-          connectTimeout: dio.options.connectTimeout,
-          receiveTimeout: dio.options.receiveTimeout,
-        ),
-      );
+    final controlDio = Dio(
+      BaseOptions(
+        baseUrl: _controlPlaneBaseUrl(),
+        headers: Map<String, dynamic>.from(dio.options.headers),
+        connectTimeout: dio.options.connectTimeout,
+        receiveTimeout: dio.options.receiveTimeout,
+      ),
+    );
 
-      final response = await retryWithBackoff(
-        () => controlDio.get('/foundation-models'),
-      );
-      final summaries = response.data['modelSummaries'];
-      if (summaries is List) {
-        final models = summaries
-            .whereType<Map>()
-            .map((item) => Map<String, dynamic>.from(item))
-            .map((item) => item['modelId']?.toString() ?? '')
-            .where((id) => id.isNotEmpty)
-            .toSet()
-            .toList();
-        if (models.isNotEmpty) {
-          return models;
-        }
+    final response = await retryWithBackoff(
+      () => controlDio.get('/foundation-models'),
+    );
+    final summaries = response.data['modelSummaries'];
+    if (summaries is List) {
+      final models = summaries
+          .whereType<Map>()
+          .map((item) => Map<String, dynamic>.from(item))
+          .map((item) => item['modelId']?.toString() ?? '')
+          .where((id) => id.isNotEmpty)
+          .toSet()
+          .toList();
+      if (models.isNotEmpty) {
+        return models;
       }
-
-      throw StateError('Bedrock returned no foundation models.');
-    } on DioException catch (e) {
-      final status = e.response?.statusCode;
-      final statusSuffix = status != null ? ' (HTTP $status)' : '';
-      throw Exception(
-        'Failed to fetch Bedrock models$statusSuffix: ${e.message ?? 'Unknown error'}',
-      );
-    } catch (e) {
-      if (e is StateError) {
-        rethrow;
-      }
-      throw Exception('Failed to fetch Bedrock models: $e');
     }
+
+    throw StateError('Bedrock returned no foundation models.');
   }
 }

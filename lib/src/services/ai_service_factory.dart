@@ -1,6 +1,7 @@
 import '../constants/api_config.dart';
 import './ai_service.dart';
 import './base_ai_service.dart';
+import './model_fetch_exception.dart';
 import './thinking_token_parser.dart';
 import './shared/backend_config.dart';
 import './shared/auth_strategies.dart';
@@ -25,17 +26,33 @@ import './backends/deepseek_service.dart';
 class AiServiceFactory {
   /// Fetches the models advertised by one configured backend. Keeping this at
   /// the factory prevents consumers from duplicating backend construction.
+  ///
+  /// Every failure arrives as a [ModelFetchException], so a caller can tell a
+  /// network problem from a provider that answered with an error.
   static Future<List<String>> fetchModels({
     required ApiBackend backend,
     String? apiKey,
     String? baseUrl,
     Duration? receiveTimeout,
-  }) => createService(
-    backend: backend,
-    apiKey: apiKey,
-    baseUrl: baseUrl,
-    receiveTimeout: receiveTimeout,
-  ).fetchModels();
+  }) async {
+    final service = createService(
+      backend: backend,
+      apiKey: apiKey,
+      baseUrl: baseUrl,
+      receiveTimeout: receiveTimeout,
+    );
+    try {
+      return await service.fetchModels();
+    } catch (error) {
+      final host = service is BaseStreamingAiService
+          ? Uri.tryParse(service.dio.options.baseUrl)?.host
+          : null;
+      throw ModelFetchException.from(
+        error,
+        host: host == null || host.isEmpty ? null : host,
+      );
+    }
+  }
 
   /// Create an AI service for the specified backend.
   ///

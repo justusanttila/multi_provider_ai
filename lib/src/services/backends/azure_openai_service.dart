@@ -98,6 +98,14 @@ class AzureOpenAIService extends BaseStreamingAiService {
 
     try {
       return await parseFromPath(modelsEndpoint);
+    } on DioException catch (error) {
+      // Only a missing or failing endpoint is worth the older path; a
+      // network failure or a rejected key would fail there the same way.
+      if (error.type != DioExceptionType.badResponse ||
+          const {401, 403}.contains(error.response?.statusCode)) {
+        rethrow;
+      }
+      return parseFromPath('/openai/models');
     } catch (_) {
       return parseFromPath('/openai/models');
     }
