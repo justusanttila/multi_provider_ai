@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:json_repair_flutter/json_repair_flutter.dart';
 import '../base_ai_service.dart';
+import '../model_fetch_exception.dart';
 import '../../models/ai_context_result.dart';
 import '../../models/chat_message.dart';
 import '../../constants/api_config.dart';
@@ -286,47 +287,37 @@ class GoogleService extends BaseStreamingAiService {
   @override
   Future<List<String>> fetchModels() async {
     if (apiKey.isEmpty) {
-      throw StateError('Google API key is required to fetch models.');
+      throw const ModelFetchException(
+        ModelFetchFailure.auth,
+        host: 'generativelanguage.googleapis.com',
+        reason: 'No API key',
+      );
     }
 
-    try {
-      final response = await retryWithBackoff(
-        () => dio.get('/models', queryParameters: {'key': apiKey}),
-      );
+    final response = await retryWithBackoff(
+      () => dio.get('/models', queryParameters: {'key': apiKey}),
+    );
 
-      final modelsNode = response.data['models'];
-      if (modelsNode is List) {
-        final models =
-            modelsNode
-                .whereType<Map>()
-                .map((item) => Map<String, dynamic>.from(item))
-                .map((item) => (item['name'] ?? '').toString())
-                .map(
-                  (name) =>
-                      name.startsWith('models/') ? name.substring(7) : name,
-                )
-                .where((name) => name.startsWith('gemini-'))
-                .toSet()
-                .toList()
-              ..sort();
+    final modelsNode = response.data['models'];
+    if (modelsNode is List) {
+      final models =
+          modelsNode
+              .whereType<Map>()
+              .map((item) => Map<String, dynamic>.from(item))
+              .map((item) => (item['name'] ?? '').toString())
+              .map(
+                (name) => name.startsWith('models/') ? name.substring(7) : name,
+              )
+              .where((name) => name.startsWith('gemini-'))
+              .toSet()
+              .toList()
+            ..sort();
 
-        if (models.isNotEmpty) {
-          return models;
-        }
+      if (models.isNotEmpty) {
+        return models;
       }
-
-      throw StateError('Google returned no Gemini models.');
-    } on DioException catch (e) {
-      final status = e.response?.statusCode;
-      final statusSuffix = status != null ? ' (HTTP $status)' : '';
-      throw Exception(
-        'Failed to fetch Google models$statusSuffix: ${e.message ?? 'Unknown error'}',
-      );
-    } catch (e) {
-      if (e is StateError) {
-        rethrow;
-      }
-      throw Exception('Failed to fetch Google models: $e');
     }
+
+    throw StateError('Google returned no Gemini models.');
   }
 }

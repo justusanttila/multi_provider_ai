@@ -30,6 +30,7 @@ export 'src/services/thinking_token_parser.dart';
 export 'src/services/ai_service.dart';
 export 'src/services/base_ai_service.dart';
 export 'src/services/ai_service_factory.dart';
+export 'src/services/model_fetch_exception.dart';
 
 // Shared helpers
 export 'src/services/shared/auth_strategies.dart';

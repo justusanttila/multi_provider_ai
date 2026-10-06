@@ -348,43 +348,30 @@ class ReplicateService extends BaseStreamingAiService {
 
   @override
   Future<List<String>> fetchModels() async {
-    try {
-      final response = await retryWithBackoff(() => dio.get('/models'));
-      final results = response.data['results'];
+    final response = await retryWithBackoff(() => dio.get('/models'));
+    final results = response.data['results'];
 
-      if (results is List) {
-        final models = results
-            .whereType<Map>()
-            .map((item) => Map<String, dynamic>.from(item))
-            .map((item) {
-              final owner = item['owner']?.toString() ?? '';
-              final name = item['name']?.toString() ?? '';
-              if (owner.isNotEmpty && name.isNotEmpty) {
-                return '$owner/$name';
-              }
-              return '';
-            })
-            .where((item) => item.isNotEmpty)
-            .toSet()
-            .toList();
+    if (results is List) {
+      final models = results
+          .whereType<Map>()
+          .map((item) => Map<String, dynamic>.from(item))
+          .map((item) {
+            final owner = item['owner']?.toString() ?? '';
+            final name = item['name']?.toString() ?? '';
+            if (owner.isNotEmpty && name.isNotEmpty) {
+              return '$owner/$name';
+            }
+            return '';
+          })
+          .where((item) => item.isNotEmpty)
+          .toSet()
+          .toList();
 
-        if (models.isNotEmpty) {
-          return models;
-        }
+      if (models.isNotEmpty) {
+        return models;
       }
-
-      throw StateError('Replicate returned no models.');
-    } on DioException catch (e) {
-      final status = e.response?.statusCode;
-      final statusSuffix = status != null ? ' (HTTP $status)' : '';
-      throw Exception(
-        'Failed to fetch Replicate models$statusSuffix: ${e.message ?? 'Unknown error'}',
-      );
-    } catch (e) {
-      if (e is StateError) {
-        rethrow;
-      }
-      throw Exception('Failed to fetch Replicate models: $e');
     }
+
+    throw StateError('Replicate returned no models.');
   }
 }

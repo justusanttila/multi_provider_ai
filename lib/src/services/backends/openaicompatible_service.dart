@@ -72,22 +72,13 @@ class OpenaiCompatibleService extends BaseStreamingAiService {
       ),
     );
 
-    try {
-      final response = await quickDio.get(modelsEndpoint);
-      if (response.statusCode == 200) {
-        final data = response.data['data'] as List;
-        final models = data.map((m) => m['id'] as String).toList();
-        return models;
-      }
-      throw Exception(ErrorMessages.modelsFetchFailed);
-    } catch (e) {
-      if (e is DioException && e.type == DioExceptionType.connectionError) {
-        throw Exception(
-          'Cannot reach OpenAI Compatible backend at ${dio.options.baseUrl}. Please check the URL and ensure the server is running.',
-        );
-      }
-      rethrow;
+    final response = await quickDio.get(modelsEndpoint);
+    if (response.statusCode == 200) {
+      final data = response.data['data'] as List;
+      final models = data.map((m) => m['id'] as String).toList();
+      return models;
     }
+    throw Exception(ErrorMessages.modelsFetchFailed);
   }
 
   @override

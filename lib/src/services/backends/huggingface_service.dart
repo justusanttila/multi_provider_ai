@@ -45,48 +45,35 @@ class HuggingFaceService extends BaseStreamingAiService {
 
   @override
   Future<List<String>> fetchModels() async {
-    try {
-      final response = await retryWithBackoff(() => dio.get(modelsEndpoint));
-      final data = response.data;
-      List<dynamic> rawModels = const <dynamic>[];
-      if (data is Map<String, dynamic> && data['data'] is List) {
-        rawModels = data['data'] as List;
-      } else if (data is List) {
-        rawModels = data;
-      }
-
-      if (rawModels.isNotEmpty) {
-        final models = rawModels
-            .whereType<Map>()
-            .map((item) => Map<String, dynamic>.from(item))
-            .map(
-              (item) =>
-                  item['id']?.toString() ??
-                  item['model']?.toString() ??
-                  item['name']?.toString() ??
-                  '',
-            )
-            .where((id) => id.isNotEmpty)
-            .toSet()
-            .toList();
-
-        if (models.isNotEmpty) {
-          return models;
-        }
-      }
-
-      throw StateError('Hugging Face returned no models.');
-    } on DioException catch (e) {
-      final status = e.response?.statusCode;
-      final statusSuffix = status != null ? ' (HTTP $status)' : '';
-      throw Exception(
-        'Failed to fetch Hugging Face models$statusSuffix: ${e.message ?? 'Unknown error'}',
-      );
-    } catch (e) {
-      if (e is StateError) {
-        rethrow;
-      }
-      throw Exception('Failed to fetch Hugging Face models: $e');
+    final response = await retryWithBackoff(() => dio.get(modelsEndpoint));
+    final data = response.data;
+    List<dynamic> rawModels = const <dynamic>[];
+    if (data is Map<String, dynamic> && data['data'] is List) {
+      rawModels = data['data'] as List;
+    } else if (data is List) {
+      rawModels = data;
     }
+
+    if (rawModels.isNotEmpty) {
+      final models = rawModels
+          .whereType<Map>()
+          .map((item) => Map<String, dynamic>.from(item))
+          .map(
+            (item) =>
+                item['id']?.toString() ??
+                item['model']?.toString() ??
+                item['name']?.toString() ??
+                '',
+          )
+          .where((id) => id.isNotEmpty)
+          .toSet()
+          .toList();
+
+      if (models.isNotEmpty) {
+        return models;
+      }
+    }
+
+    throw StateError('Hugging Face returned no models.');
   }
 }
