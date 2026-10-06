@@ -90,10 +90,13 @@ class ModelFetchException implements Exception {
           host: where,
           statusCode: status,
         );
-      case DioExceptionType.cancel:
-      case DioExceptionType.unknown:
-        // A socket failure that Dio did not recognise still arrives here on
-        // some platforms.
+      default:
+        // Newer Dio versions add timeouts of their own (transformTimeout).
+        if (error.type.name.endsWith('Timeout')) {
+          return ModelFetchException(ModelFetchFailure.timeout, host: where);
+        }
+        // A socket failure that Dio did not recognise still arrives as
+        // `unknown` on some platforms.
         final inner = error.error;
         if (inner != null &&
             inner.runtimeType.toString() == 'SocketException') {
