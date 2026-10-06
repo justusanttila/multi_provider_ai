@@ -118,8 +118,11 @@ The `openaicompatible` backend auto-detects supported formats at runtime.
 
 ## Tool calling
 
-Tool calls are available as a non-streaming, provider-neutral API. The package
-validates transport shape and JSON Schema arguments; applications must still
+Tool calls are available through a provider-neutral API. Every backend that
+declares tools streams them by default: `ToolCoordinator` shows text as it
+arrives and pieces each call's arguments together from the stream, and if a
+backend refuses the streamed request before any output it retries once without
+streaming. The package validates transport shape and JSON Schema arguments; applications must still
 perform semantic checks against their own state before a mutation.
 
 ```dart

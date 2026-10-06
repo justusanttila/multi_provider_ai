@@ -8,7 +8,8 @@ import '../tool_capabilities.dart';
 
 class DeepSeekService extends BaseStreamingAiService {
   @override
-  ToolCapabilities get toolCapabilities => ToolCapabilities.openAiCompatible;
+  ToolCapabilities get toolCapabilities =>
+      ToolCapabilities.openAiCompatibleStreaming;
   DeepSeekService({String? baseUrl, required String apiKey})
     : super(
         Dio(

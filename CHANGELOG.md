@@ -4,6 +4,8 @@ All notable changes to this package will be documented in this file.
 
 ## Unreleased
 
+- Tool calls stream by default on every tool-capable backend. Anthropic's
+  tool_use events are read natively; the rest use OpenAI-format deltas.
 - Hardened non-streaming tool calling with immutable, persistable tool models
   and lossless `ChatMessage` tool history.
 - Added strict OpenAI-compatible and Anthropic continuation codecs.

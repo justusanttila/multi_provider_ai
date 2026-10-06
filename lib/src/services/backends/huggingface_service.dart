@@ -8,7 +8,8 @@ import '../tool_capabilities.dart';
 
 class HuggingFaceService extends BaseStreamingAiService {
   @override
-  ToolCapabilities get toolCapabilities => ToolCapabilities.openAiCompatible;
+  ToolCapabilities get toolCapabilities =>
+      ToolCapabilities.openAiCompatibleStreaming;
   HuggingFaceService({String? baseUrl, required String apiKey})
     : super(
         Dio(

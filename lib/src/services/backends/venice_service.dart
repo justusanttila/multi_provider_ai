@@ -8,7 +8,8 @@ import '../tool_capabilities.dart';
 
 class VeniceService extends BaseStreamingAiService {
   @override
-  ToolCapabilities get toolCapabilities => ToolCapabilities.openAiCompatible;
+  ToolCapabilities get toolCapabilities =>
+      ToolCapabilities.openAiCompatibleStreaming;
   VeniceService({String? baseUrl, required String apiKey})
     : super(
         Dio(

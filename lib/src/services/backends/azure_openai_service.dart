@@ -9,7 +9,8 @@ import '../tool_capabilities.dart';
 
 class AzureOpenAIService extends BaseStreamingAiService {
   @override
-  ToolCapabilities get toolCapabilities => ToolCapabilities.openAiCompatible;
+  ToolCapabilities get toolCapabilities =>
+      ToolCapabilities.openAiCompatibleStreaming;
   final String apiVersion;
 
   AzureOpenAIService({

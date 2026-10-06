@@ -41,5 +41,6 @@ class OpenAIService extends BaseStreamingAiService {
   }
 
   @override
-  ToolCapabilities get toolCapabilities => ToolCapabilities.openAiCompatible;
+  ToolCapabilities get toolCapabilities =>
+      ToolCapabilities.openAiCompatibleStreaming;
 }

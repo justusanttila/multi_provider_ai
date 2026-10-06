@@ -8,7 +8,8 @@ import '../tool_capabilities.dart';
 
 class CohereService extends BaseStreamingAiService {
   @override
-  ToolCapabilities get toolCapabilities => ToolCapabilities.openAiCompatible;
+  ToolCapabilities get toolCapabilities =>
+      ToolCapabilities.openAiCompatibleStreaming;
   CohereService({String? baseUrl, required String apiKey})
     : super(
         Dio(

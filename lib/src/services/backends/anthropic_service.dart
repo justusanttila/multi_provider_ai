@@ -209,6 +209,105 @@ class AnthropicService extends BaseStreamingAiService {
     );
   }
 
+  /// Anthropic streams named events rather than OpenAI's `choices` deltas:
+  /// a tool call opens as a `tool_use` block, and its arguments arrive as
+  /// `input_json_delta` pieces.
+  @override
+  Future<void> readToolStreamEvent(
+    Map<dynamic, dynamic> event,
+    ToolStreamTurn turn,
+    ToolStreamSink sink,
+  ) async {
+    switch (event['type']) {
+      case 'message_start':
+        turn.sawPayload = true;
+        final message = event['message'];
+        final usage = message is Map ? message['usage'] : null;
+        if (usage is Map && usage['input_tokens'] is num) {
+          turn.inputTokens = (usage['input_tokens'] as num).toInt();
+        }
+      case 'content_block_start':
+        final index = event['index'];
+        final block = event['content_block'];
+        if (index is! int || block is! Map) {
+          throw const MalformedProviderResponseFailure(
+            'Anthropic streamed a malformed content block.',
+          );
+        }
+        if (block['type'] == 'tool_use') {
+          final id = block['id'];
+          final name = block['name'];
+          if (id is! String || name is! String) {
+            throw const MalformedProviderResponseFailure(
+              'Anthropic streamed a malformed tool-use block.',
+            );
+          }
+          final call = turn.call(index);
+          call.id = id;
+          call.name = name;
+          await sink.toolCallStarted();
+        } else if (block['type'] == 'text' && block['text'] is String) {
+          await sink.text(block['text'] as String);
+        }
+      case 'content_block_delta':
+        final index = event['index'];
+        final delta = event['delta'];
+        if (index is! int || delta is! Map) {
+          throw const MalformedProviderResponseFailure(
+            'Anthropic streamed a malformed content delta.',
+          );
+        }
+        switch (delta['type']) {
+          case 'text_delta':
+            if (delta['text'] is String) {
+              await sink.text(delta['text'] as String);
+            }
+          case 'thinking_delta':
+            if (delta['thinking'] is String) {
+              await sink.thinking(delta['thinking'] as String);
+            }
+          case 'input_json_delta':
+            final call = turn.callAt(index);
+            final partial = delta['partial_json'];
+            if (call == null) {
+              throw const MalformedProviderResponseFailure(
+                'Anthropic streamed tool arguments outside a tool-use block.',
+              );
+            }
+            if (partial is! String) {
+              throw const MalformedToolArgumentsFailure(
+                'Streamed tool arguments must be text.',
+              );
+            }
+            call.arguments.write(partial);
+        }
+      case 'content_block_stop':
+        // A tool that takes no arguments arrives with no JSON at all.
+        final index = event['index'];
+        final call = index is int ? turn.callAt(index) : null;
+        if (call != null && call.arguments.isEmpty) call.arguments.write('{}');
+      case 'message_delta':
+        final delta = event['delta'];
+        if (delta is Map && delta['stop_reason'] is String) {
+          turn.stopReason = delta['stop_reason'] as String;
+        }
+        final usage = event['usage'];
+        if (usage is Map && usage['output_tokens'] is num) {
+          turn.outputTokens = (usage['output_tokens'] as num).toInt();
+        }
+      case 'message_stop':
+        turn.ended = true;
+      case 'error':
+        final error = event['error'];
+        final message = error is Map && error['message'] is String
+            ? error['message'] as String
+            : 'unknown error';
+        throw MalformedProviderResponseFailure(
+          'Anthropic stopped the stream: $message',
+        );
+    }
+  }
+
   @override
   String getChatEndpoint(String model) => '/messages';
 }
