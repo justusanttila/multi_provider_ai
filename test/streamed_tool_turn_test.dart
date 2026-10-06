@@ -1,0 +1,272 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:dio/dio.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:multi_provider_ai/multi_provider_ai.dart';
+
+/// Answers every request with [events] as a server-sent event stream, and
+/// keeps the request body it was sent.
+class _SseAdapter implements HttpClientAdapter {
+  _SseAdapter(this.events);
+
+  final List<Object> events;
+  Map<String, dynamic>? sent;
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    sent = Map<String, dynamic>.from(options.data as Map);
+    final body = StringBuffer();
+    for (final event in events) {
+      body.write('data: ${event is String ? event : jsonEncode(event)}\n\n');
+    }
+    // One byte at a time, so no event arrives whole.
+    final bytes = utf8.encode(body.toString());
+    return ResponseBody(
+      Stream.fromIterable([
+        for (final byte in bytes) Uint8List.fromList([byte]),
+      ]),
+      200,
+      headers: {
+        Headers.contentTypeHeader: ['text/event-stream'],
+      },
+    );
+  }
+
+  @override
+  void close({bool force = false}) {}
+}
+
+final _tools = <ToolDefinition>[
+  ToolDefinition(
+    name: 'weather',
+    description: 'Weather for a city.',
+    inputSchema: {
+      'type': 'object',
+      'properties': {
+        'city': {'type': 'string'},
+      },
+    },
+  ),
+  ToolDefinition(
+    name: 'now',
+    description: 'The time.',
+    inputSchema: {'type': 'object', 'properties': {}},
+  ),
+];
+
+Future<(ToolTurn, List<String>, int)> _stream(
+  BaseStreamingAiService service,
+  List<Object> events,
+) async {
+  final adapter = _SseAdapter(events);
+  service.dio.httpClientAdapter = adapter;
+  final text = <String>[];
+  var started = 0;
+  final turn = await service.generateToolTurnStreamWithOptions(
+    MessagesContext([
+      ChatMessage(content: 'Weather in Helsinki?', role: 'user'),
+    ]),
+    model: 'm',
+    tools: _tools,
+    onText: text.add,
+    onToolCallStarted: () => started++,
+  );
+  expect(adapter.sent!['stream'], isTrue);
+  return (turn, text, started);
+}
+
+void main() {
+  test('every backend with screenplay tools streams its tool calls', () {
+    final services = <BaseStreamingAiService>[
+      OpenAIService(apiKey: 'k'),
+      AnthropicService(apiKey: 'k'),
+      MistralService(apiKey: 'k'),
+      DeepSeekService(apiKey: 'k'),
+      GrokService(apiKey: 'k'),
+      TogetherService(apiKey: 'k'),
+      GroqService(apiKey: 'k'),
+      VeniceService(apiKey: 'k'),
+      CohereService(apiKey: 'k'),
+      HuggingFaceService(apiKey: 'k'),
+      OpenRouterService(apiKey: 'k'),
+      OpenaiCompatibleService(apiKey: 'k'),
+      AzureOpenAIService(apiKey: 'k'),
+    ];
+    for (final service in services) {
+      expect(
+        service.toolCapabilities.streamingToolCalls,
+        isTrue,
+        reason: '${service.runtimeType}',
+      );
+      expect(service.toolCapabilities.nonStreamingToolCalls, isTrue);
+    }
+  });
+
+  test('an OpenAI stream gives text and a call pieced together', () async {
+    final (turn, text, started) = await _stream(OpenAIService(apiKey: 'k'), [
+      {
+        'choices': [
+          {
+            'delta': {'content': 'Checking. '},
+          },
+        ],
+      },
+      {
+        'choices': [
+          {
+            'delta': {
+              'tool_calls': [
+                {
+                  'index': 0,
+                  'id': 'call_1',
+                  'function': {'name': 'weather', 'arguments': '{"ci'},
+                },
+              ],
+            },
+          },
+        ],
+      },
+      {
+        'choices': [
+          {
+            'delta': {
+              'tool_calls': [
+                {
+                  'index': 0,
+                  'function': {'arguments': 'ty":"Helsinki"}'},
+                },
+              ],
+            },
+            'finish_reason': 'tool_calls',
+          },
+        ],
+      },
+      '[DONE]',
+    ]);
+    expect(text.join(), 'Checking. ');
+    expect(started, 1);
+    expect(turn.stopReason, 'tool_calls');
+    expect(turn.toolCalls.single.id, 'call_1');
+    expect(turn.toolCalls.single.arguments, {'city': 'Helsinki'});
+  });
+
+  group('Anthropic', () {
+    List<Object> stream({
+      String stopReason = 'tool_use',
+      String secondPiece = 'ty": "Helsinki"}',
+    }) => [
+      {
+        'type': 'message_start',
+        'message': {
+          'usage': {'input_tokens': 12, 'output_tokens': 1},
+        },
+      },
+      {
+        'type': 'content_block_start',
+        'index': 0,
+        'content_block': {'type': 'text', 'text': ''},
+      },
+      {
+        'type': 'content_block_delta',
+        'index': 0,
+        'delta': {'type': 'text_delta', 'text': 'Checking. '},
+      },
+      {'type': 'content_block_stop', 'index': 0},
+      {'type': 'ping'},
+      {
+        'type': 'content_block_start',
+        'index': 1,
+        'content_block': {
+          'type': 'tool_use',
+          'id': 'toolu_1',
+          'name': 'weather',
+          'input': <String, dynamic>{},
+        },
+      },
+      {
+        'type': 'content_block_delta',
+        'index': 1,
+        'delta': {'type': 'input_json_delta', 'partial_json': '{"ci'},
+      },
+      {
+        'type': 'content_block_delta',
+        'index': 1,
+        'delta': {'type': 'input_json_delta', 'partial_json': secondPiece},
+      },
+      {'type': 'content_block_stop', 'index': 1},
+      {
+        'type': 'content_block_start',
+        'index': 2,
+        'content_block': {
+          'type': 'tool_use',
+          'id': 'toolu_2',
+          'name': 'now',
+          'input': <String, dynamic>{},
+        },
+      },
+      {'type': 'content_block_stop', 'index': 2},
+      {
+        'type': 'message_delta',
+        'delta': {'stop_reason': stopReason},
+        'usage': {'output_tokens': 40},
+      },
+      {'type': 'message_stop'},
+    ];
+
+    test('streams text and pieces calls together', () async {
+      final (turn, text, started) = await _stream(
+        AnthropicService(apiKey: 'k'),
+        stream(),
+      );
+      expect(text.join(), 'Checking. ');
+      expect(started, 1);
+      expect(turn.stopReason, 'tool_use');
+      expect(turn.inputTokens, 12);
+      expect(turn.outputTokens, 40);
+      expect(turn.toolCalls.map((call) => call.id), ['toolu_1', 'toolu_2']);
+      expect(turn.toolCalls.first.arguments, {'city': 'Helsinki'});
+      // A call with no arguments streams no JSON.
+      expect(turn.toolCalls.last.arguments, isEmpty);
+    });
+
+    test('arguments cut by the token limit say so', () async {
+      await expectLater(
+        _stream(
+          AnthropicService(apiKey: 'k'),
+          stream(stopReason: 'max_tokens', secondPiece: 'ty": "Hel'),
+        ),
+        throwsA(
+          isA<MalformedToolArgumentsFailure>().having(
+            (failure) => failure.message,
+            'message',
+            contains('output token limit'),
+          ),
+        ),
+      );
+    });
+
+    test('an error event fails the turn with its message', () async {
+      await expectLater(
+        _stream(AnthropicService(apiKey: 'k'), [
+          {'type': 'message_start', 'message': <String, dynamic>{}},
+          {
+            'type': 'error',
+            'error': {'type': 'overloaded_error', 'message': 'Overloaded'},
+          },
+        ]),
+        throwsA(
+          isA<MalformedProviderResponseFailure>().having(
+            (failure) => failure.message,
+            'message',
+            contains('Overloaded'),
+          ),
+        ),
+      );
+    });
+  });
+}

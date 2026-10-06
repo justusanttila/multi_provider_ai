@@ -8,7 +8,8 @@ import '../tool_capabilities.dart';
 
 class GrokService extends BaseStreamingAiService {
   @override
-  ToolCapabilities get toolCapabilities => ToolCapabilities.openAiCompatible;
+  ToolCapabilities get toolCapabilities =>
+      ToolCapabilities.openAiCompatibleStreaming;
   GrokService({String? baseUrl, String? apiKey})
     : super(
         Dio(

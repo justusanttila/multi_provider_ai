@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show protected;
 import 'package:json_repair_flutter/json_repair_flutter.dart';
 import 'package:retry/retry.dart';
 
@@ -416,9 +417,10 @@ abstract class BaseStreamingAiService extends AiService
     return parseToolTurn(response.data);
   }
 
-  /// Streams an OpenAI-compatible tool turn. Text is emitted immediately,
-  /// while native tool-call deltas are buffered until their JSON arguments are
-  /// complete and can be validated as one atomic [ToolTurn].
+  /// Streams a tool turn. Text is emitted immediately, while tool-call
+  /// deltas are buffered until their JSON arguments are complete and can be
+  /// validated as one atomic [ToolTurn]. Events are read in the OpenAI
+  /// format unless a backend overrides [readToolStreamEvent].
   Future<ToolTurn> generateToolTurnStreamWithOptions(
     AIContextResult context, {
     required String model,
@@ -462,13 +464,38 @@ abstract class BaseStreamingAiService extends AiService
     );
 
     final text = StringBuffer();
-    final calls = <int, _StreamedToolCall>{};
-    String? stopReason;
-    int? inputTokens;
-    int? outputTokens;
-    var sawSsePayload = false;
-    var sawDone = false;
+    final turn = ToolStreamTurn._();
     var announcedToolCall = false;
+    Future<void> emitText(String content) async {
+      if (content.isEmpty) return;
+      await for (final parsed in parseThinkingTokens(content, text)) {
+        final sanitized = _sanitizeChunk(parsed, flush: false);
+        if (sanitized == null) continue;
+        if (sanitized.type == ChunkType.thinking) {
+          final thinking = sanitized.thinkingContent;
+          if (thinking != null && thinking.isNotEmpty) {
+            await onThinking?.call(thinking);
+          }
+        } else {
+          final visibleText = sanitized.textContent;
+          if (visibleText != null && visibleText.isNotEmpty) {
+            await onText(visibleText);
+          }
+        }
+      }
+    }
+
+    final sink = ToolStreamSink._(
+      text: emitText,
+      thinking: (thinking) async {
+        if (thinking.isNotEmpty) await onThinking?.call(thinking);
+      },
+      toolCallStarted: () async {
+        if (announcedToolCall) return;
+        announcedToolCall = true;
+        await onToolCallStarted?.call();
+      },
+    );
     final bytes = response.data.stream as Stream<List<int>>;
     await for (final line
         in bytes
@@ -479,114 +506,15 @@ abstract class BaseStreamingAiService extends AiService
       final raw = line.substring(5).trim();
       if (raw.isEmpty || raw == '[DONE]') {
         if (raw == '[DONE]') {
-          sawDone = true;
+          turn.ended = true;
           break;
         }
         continue;
       }
       final decoded = repairJson(raw);
       if (decoded is! Map) continue;
-      final usage = decoded['usage'];
-      if (usage is Map) {
-        inputTokens =
-            _usageToken(usage, const ['prompt_tokens', 'input_tokens']) ??
-            inputTokens;
-        outputTokens =
-            _usageToken(usage, const ['completion_tokens', 'output_tokens']) ??
-            outputTokens;
-      }
-      final choices = decoded['choices'];
-      if (choices is! List || choices.isEmpty || choices.first is! Map) {
-        continue;
-      }
-      sawSsePayload = true;
-      final choice = choices.first as Map;
-      final reason = choice['finish_reason'];
-      if (reason is String) stopReason = reason;
-      final delta = choice['delta'];
-      if (delta is! Map) continue;
-      final reasoningContent =
-          delta['reasoning_content'] as String? ??
-          delta['reasoning'] as String? ??
-          delta['thinking'] as String?;
-      if (reasoningContent != null && reasoningContent.isNotEmpty) {
-        await onThinking?.call(reasoningContent);
-      }
-      final content = _extractContentText(delta['content']);
-      if (content.isNotEmpty) {
-        await for (final parsed in parseThinkingTokens(content, text)) {
-          final sanitized = _sanitizeChunk(parsed, flush: false);
-          if (sanitized == null) continue;
-          if (sanitized.type == ChunkType.thinking) {
-            final thinking = sanitized.thinkingContent;
-            if (thinking != null && thinking.isNotEmpty) {
-              await onThinking?.call(thinking);
-            }
-          } else {
-            final visibleText = sanitized.textContent;
-            if (visibleText != null && visibleText.isNotEmpty) {
-              await onText(visibleText);
-            }
-          }
-        }
-      }
-      final rawCalls = delta['tool_calls'];
-      if (rawCalls == null) continue;
-      if (rawCalls is! List) {
-        throw const MalformedProviderResponseFailure(
-          'Streamed tool calls must be a list.',
-        );
-      }
-      if (rawCalls.isNotEmpty && !announcedToolCall) {
-        announcedToolCall = true;
-        await onToolCallStarted?.call();
-      }
-      for (var position = 0; position < rawCalls.length; position++) {
-        final rawCall = rawCalls[position];
-        if (rawCall is! Map) {
-          throw const MalformedProviderResponseFailure(
-            'A streamed tool call is malformed.',
-          );
-        }
-        final index = rawCall['index'] is int
-            ? rawCall['index'] as int
-            : position;
-        final call = calls.putIfAbsent(index, _StreamedToolCall.new);
-        final id = rawCall['id'];
-        if (id != null) {
-          if (id is! String) {
-            throw const MalformedProviderResponseFailure(
-              'A streamed tool-call ID must be text.',
-            );
-          }
-          call.id ??= id;
-        }
-        final function = rawCall['function'];
-        if (function == null) continue;
-        if (function is! Map) {
-          throw const MalformedProviderResponseFailure(
-            'A streamed tool-call function is malformed.',
-          );
-        }
-        final name = function['name'];
-        if (name != null) {
-          if (name is! String) {
-            throw const MalformedProviderResponseFailure(
-              'A streamed tool-call name must be text.',
-            );
-          }
-          call.name ??= name;
-        }
-        final arguments = function['arguments'];
-        if (arguments != null) {
-          if (arguments is! String) {
-            throw const MalformedToolArgumentsFailure(
-              'Streamed tool arguments must be text.',
-            );
-          }
-          call.arguments.write(arguments);
-        }
-      }
+      await readToolStreamEvent(decoded, turn, sink);
+      if (turn.ended) break;
     }
     await for (final pending in _flushAutoDetectProbe(text)) {
       final sanitized = _sanitizeChunk(pending, flush: false);
@@ -622,20 +550,22 @@ abstract class BaseStreamingAiService extends AiService
     if (trailingText.isNotEmpty) {
       await onText(trailingText);
     }
-    if (!sawSsePayload) {
+    final stopReason = turn.stopReason;
+    final outputTokens = turn.outputTokens;
+    if (!turn.sawPayload) {
       throw const MalformedProviderResponseFailure(
         'Expected an SSE tool response, but the endpoint returned no valid SSE events.',
       );
     }
-    if (!sawDone && (stopReason == null || stopReason.isEmpty)) {
+    if (!turn.ended && (stopReason == null || stopReason.isEmpty)) {
       throw const MalformedProviderResponseFailure(
         'The streamed tool response ended before a terminal event.',
       );
     }
-    // A `length` stop cuts the arguments mid-JSON; say so, since the fix
-    // (a larger output budget or a smaller call) differs from a model that
-    // wrote bad JSON.
-    final truncated = stopReason == 'length';
+    // A `length` stop (`max_tokens` on Anthropic) cuts the arguments
+    // mid-JSON; say so, since the fix (a larger output budget or a smaller
+    // call) differs from a model that wrote bad JSON.
+    final truncated = stopReason == 'length' || stopReason == 'max_tokens';
     Map<String, String> argumentsContext(String? name, String encoded) => {
       'tool': name ?? 'unknown',
       'stopReason': stopReason ?? 'not reported',
@@ -644,7 +574,7 @@ abstract class BaseStreamingAiService extends AiService
       'arguments': _clipArguments(encoded),
     };
     final completeCalls = <ToolCall>[];
-    final sortedCalls = calls.entries.toList()
+    final sortedCalls = turn._calls.entries.toList()
       ..sort((left, right) => left.key.compareTo(right.key));
     for (final entry in sortedCalls) {
       final call = entry.value;
@@ -701,9 +631,100 @@ abstract class BaseStreamingAiService extends AiService
       text: _stripSpecialEndTokens(text.toString()),
       toolCalls: completeCalls,
       stopReason: stopReason,
-      inputTokens: inputTokens,
+      inputTokens: turn.inputTokens,
       outputTokens: outputTokens,
     );
+  }
+
+  /// Reads one decoded SSE event of a streamed tool turn into [turn],
+  /// passing text and thinking on through [sink]. This reads OpenAI's
+  /// `choices[0].delta` format; a backend whose stream looks different
+  /// overrides it.
+  @protected
+  Future<void> readToolStreamEvent(
+    Map<dynamic, dynamic> event,
+    ToolStreamTurn turn,
+    ToolStreamSink sink,
+  ) async {
+    final usage = event['usage'];
+    if (usage is Map) {
+      turn.inputTokens =
+          _usageToken(usage, const ['prompt_tokens', 'input_tokens']) ??
+          turn.inputTokens;
+      turn.outputTokens =
+          _usageToken(usage, const ['completion_tokens', 'output_tokens']) ??
+          turn.outputTokens;
+    }
+    final choices = event['choices'];
+    if (choices is! List || choices.isEmpty || choices.first is! Map) {
+      return;
+    }
+    turn.sawPayload = true;
+    final choice = choices.first as Map;
+    final reason = choice['finish_reason'];
+    if (reason is String) turn.stopReason = reason;
+    final delta = choice['delta'];
+    if (delta is! Map) return;
+    final reasoningContent =
+        delta['reasoning_content'] as String? ??
+        delta['reasoning'] as String? ??
+        delta['thinking'] as String?;
+    if (reasoningContent != null) await sink.thinking(reasoningContent);
+    await sink.text(_extractContentText(delta['content']));
+    final rawCalls = delta['tool_calls'];
+    if (rawCalls == null) return;
+    if (rawCalls is! List) {
+      throw const MalformedProviderResponseFailure(
+        'Streamed tool calls must be a list.',
+      );
+    }
+    if (rawCalls.isNotEmpty) await sink.toolCallStarted();
+    for (var position = 0; position < rawCalls.length; position++) {
+      final rawCall = rawCalls[position];
+      if (rawCall is! Map) {
+        throw const MalformedProviderResponseFailure(
+          'A streamed tool call is malformed.',
+        );
+      }
+      final index = rawCall['index'] is int
+          ? rawCall['index'] as int
+          : position;
+      final call = turn.call(index);
+      final id = rawCall['id'];
+      if (id != null) {
+        if (id is! String) {
+          throw const MalformedProviderResponseFailure(
+            'A streamed tool-call ID must be text.',
+          );
+        }
+        call.id ??= id;
+      }
+      final function = rawCall['function'];
+      if (function == null) continue;
+      if (function is! Map) {
+        throw const MalformedProviderResponseFailure(
+          'A streamed tool-call function is malformed.',
+        );
+      }
+      final name = function['name'];
+      if (name != null) {
+        if (name is! String) {
+          throw const MalformedProviderResponseFailure(
+            'A streamed tool-call name must be text.',
+          );
+        }
+        call.name ??= name;
+      }
+      final arguments = function['arguments'];
+      if (arguments != null) {
+        if (arguments is! String) {
+          throw const MalformedToolArgumentsFailure(
+            'Streamed tool arguments must be text.',
+          );
+        }
+        call.arguments.write(arguments);
+      }
+    }
   }
 
   @override
@@ -1136,10 +1157,60 @@ abstract class BaseStreamingAiService extends AiService
   }
 }
 
-class _StreamedToolCall {
+/// What a streamed tool turn has gathered so far, filled in event by event
+/// by [BaseStreamingAiService.readToolStreamEvent].
+class ToolStreamTurn {
+  ToolStreamTurn._();
+
+  /// Why the model stopped, once the stream says.
+  String? stopReason;
+  int? inputTokens;
+  int? outputTokens;
+
+  /// Set once an event of this backend's format has arrived, so a stream of
+  /// nothing recognisable fails instead of reading as an empty answer.
+  bool sawPayload = false;
+
+  /// Set by the event that closes the stream; reading stops there.
+  bool ended = false;
+
+  final Map<int, StreamedToolCall> _calls = {};
+
+  /// The tool call at [index] in the response, started on first use.
+  StreamedToolCall call(int index) =>
+      _calls.putIfAbsent(index, StreamedToolCall._);
+
+  /// The tool call at [index], if one has started there.
+  StreamedToolCall? callAt(int index) => _calls[index];
+}
+
+/// One tool call as its pieces arrive.
+class StreamedToolCall {
+  StreamedToolCall._();
+
   String? id;
   String? name;
+
+  /// The arguments' JSON text so far.
   final StringBuffer arguments = StringBuffer();
+}
+
+/// Where a stream reader sends what the user sees while a tool turn streams.
+class ToolStreamSink {
+  ToolStreamSink._({
+    required this.text,
+    required this.thinking,
+    required this.toolCallStarted,
+  });
+
+  /// Assistant text, filtered for inline thinking tags and end tokens.
+  final Future<void> Function(String text) text;
+
+  /// Reasoning the provider sends apart from the text.
+  final Future<void> Function(String thinking) thinking;
+
+  /// Announces that a tool call has begun; only the first call counts.
+  final Future<void> Function() toolCallStarted;
 }
 
 int? _usageToken(Map<dynamic, dynamic> usage, List<String> keys) {
