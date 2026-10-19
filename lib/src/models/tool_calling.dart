@@ -195,6 +195,7 @@ class ToolTurn {
   ToolTurn({
     String text = '',
     List<ToolCall> toolCalls = const [],
+    this.thinking = '',
     this.stopReason,
     this.inputTokens,
     this.outputTokens,
@@ -203,6 +204,9 @@ class ToolTurn {
 
   final String text;
   final List<ToolCall> toolCalls;
+
+  /// The reasoning the provider sent apart from the text, if any.
+  final String thinking;
   final String? stopReason;
   final int? inputTokens;
   final int? outputTokens;
@@ -212,6 +216,7 @@ class ToolTurn {
   Map<String, dynamic> toJson() => {
     'text': text,
     'toolCalls': toolCalls.map((call) => call.toJson()).toList(),
+    if (thinking.isNotEmpty) 'thinking': thinking,
     if (stopReason != null) 'stopReason': stopReason,
     if (inputTokens != null) 'inputTokens': inputTokens,
     if (outputTokens != null) 'outputTokens': outputTokens,
@@ -221,6 +226,7 @@ class ToolTurn {
     final calls = json['toolCalls'] ?? const [];
     if ((json['text'] != null && json['text'] is! String) ||
         calls is! List ||
+        (json['thinking'] != null && json['thinking'] is! String) ||
         (json['stopReason'] != null && json['stopReason'] is! String) ||
         (json['inputTokens'] != null && json['inputTokens'] is! num) ||
         (json['outputTokens'] != null && json['outputTokens'] is! num))
@@ -232,6 +238,7 @@ class ToolTurn {
           throw ToolFormatException('Tool turn calls must be objects.');
         return ToolCall.fromJson(Map<String, dynamic>.from(value));
       }).toList(),
+      thinking: json['thinking'] as String? ?? '',
       stopReason: json['stopReason'] as String?,
       inputTokens: (json['inputTokens'] as num?)?.toInt(),
       outputTokens: (json['outputTokens'] as num?)?.toInt(),

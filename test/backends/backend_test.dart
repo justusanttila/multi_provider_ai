@@ -9,6 +9,7 @@ import 'package:multi_provider_ai/src/services/backends/cohere_service.dart';
 import 'package:multi_provider_ai/src/services/backends/google_service.dart';
 import 'package:multi_provider_ai/src/services/backends/openrouter_service.dart';
 import 'package:multi_provider_ai/src/models/chat_message.dart';
+import 'package:multi_provider_ai/src/models/tool_calling.dart';
 
 void main() {
   group('OpenAI backend', () {
@@ -46,13 +47,27 @@ void main() {
       );
 
       expect(payload['model'], equals('gpt-4o'));
-      expect(payload['temperature'], equals(0.7));
-      expect(payload['max_tokens'], equals(4096));
+      expect(payload['max_completion_tokens'], equals(4096));
       expect(payload['stream'], isTrue);
       expect(payload['messages'], isA<List>());
       expect(payload['messages'].length, equals(1));
       expect(payload['messages'][0]['role'], equals('user'));
       expect(payload['messages'][0]['content'], equals('Hi'));
+    });
+
+    // GPT-5 and the o-series answer `max_tokens`, or any temperature but
+    // their own, with a 400.
+    test('sends no temperature and the newer output limit', () {
+      final payload = OpenAIService(apiKey: 'sk-test').buildRequestPayload(
+        messages: [ChatMessage(content: 'Hi', role: 'user')],
+        model: 'gpt-5',
+        temperature: 0.6,
+        maxTokens: 4096,
+        stream: false,
+      );
+      expect(payload.containsKey('temperature'), isFalse);
+      expect(payload.containsKey('max_tokens'), isFalse);
+      expect(payload['max_completion_tokens'], 4096);
     });
 
     test('getChatEndpoint returns standard endpoint', () {
@@ -98,6 +113,27 @@ void main() {
       expect(payload['stream'], isTrue);
     });
 
+    // From Opus 4.7 on, any temperature but the default is a 400.
+    test('sends no temperature, with or without tools', () {
+      final service = AnthropicService(apiKey: 'sk-ant-test');
+      final messages = [ChatMessage(content: 'Hi', role: 'user')];
+      final plain = service.buildRequestPayload(
+        messages: messages,
+        model: 'claude-opus-4-7',
+        temperature: 0.6,
+        maxTokens: 4096,
+        stream: true,
+      );
+      final tools = service.buildToolRequestPayload(
+        messages: messages,
+        model: 'claude-opus-4-7',
+        tools: const [],
+      );
+      expect(plain.containsKey('temperature'), isFalse);
+      expect(tools.containsKey('temperature'), isFalse);
+      expect(plain['max_tokens'], 4096);
+    });
+
     test('getChatEndpoint returns Anthropic-specific endpoint', () {
       final service = AnthropicService(apiKey: 'sk-ant-test');
       expect(
@@ -130,6 +166,61 @@ void main() {
       expect(payload['temperature'], equals(0.5));
       expect(payload['max_tokens'], equals(8192));
       expect(payload['stream'], isFalse);
+    });
+
+    // Thinking mode refuses a tool loop's next request without the turn's
+    // reasoning; earlier turns' reasoning would only take up the context.
+    test('sends back the reasoning of the turn in progress only', () {
+      final service = DeepSeekService(apiKey: 'sk-test');
+      final call = ToolCall(id: 'c1', name: 'read', arguments: const {});
+      final payload = service.buildRequestPayload(
+        messages: [
+          ChatMessage(content: 'Earlier question', role: 'user'),
+          ChatMessage(
+            content: 'Earlier answer',
+            role: 'assistant',
+            thinkingContent: 'old thoughts',
+          ),
+          ChatMessage(content: 'Tighten act two', role: 'user'),
+          ChatMessage(
+            content: '',
+            role: 'assistant',
+            toolCalls: [call],
+            thinkingContent: 'read scene 12 first',
+          ),
+          ChatMessage.toolResult(toolCallId: 'c1', content: 'scene text'),
+        ],
+        model: 'deepseek-v4-pro',
+        temperature: 0.6,
+        maxTokens: 8192,
+        stream: true,
+      );
+      final sent = payload['messages'] as List;
+      expect(sent[1].containsKey('reasoning_content'), isFalse);
+      expect(sent[3]['reasoning_content'], 'read scene 12 first');
+      expect(sent[4].containsKey('reasoning_content'), isFalse);
+    });
+
+    test('other backends send no reasoning back', () {
+      final payload = OpenAIService(apiKey: 'sk-test').buildRequestPayload(
+        messages: [
+          ChatMessage(content: 'Hi', role: 'user'),
+          ChatMessage(
+            content: '',
+            role: 'assistant',
+            toolCalls: [ToolCall(id: 'c1', name: 'read', arguments: const {})],
+            thinkingContent: 'thoughts',
+          ),
+        ],
+        model: 'gpt-5',
+        temperature: 0.6,
+        maxTokens: 4096,
+        stream: true,
+      );
+      expect(
+        (payload['messages'] as List)[1].containsKey('reasoning_content'),
+        isFalse,
+      );
     });
   });
 

@@ -6,12 +6,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:multi_provider_ai/multi_provider_ai.dart';
 
 /// Answers every request with [events] as a server-sent event stream, and
-/// keeps the request body it was sent.
+/// keeps the request body it was sent. Given [later], the second request
+/// gets the first of those, and so on.
 class _SseAdapter implements HttpClientAdapter {
-  _SseAdapter(this.events);
+  _SseAdapter(this.events, {this.later = const []});
 
   final List<Object> events;
+  final List<List<Object>> later;
   Map<String, dynamic>? sent;
+  final bodies = <Map<String, dynamic>>[];
 
   @override
   Future<ResponseBody> fetch(
@@ -20,6 +23,8 @@ class _SseAdapter implements HttpClientAdapter {
     Future<void>? cancelFuture,
   ) async {
     sent = Map<String, dynamic>.from(options.data as Map);
+    final events = bodies.isEmpty ? this.events : later[bodies.length - 1];
+    bodies.add(sent!);
     final body = StringBuffer();
     for (final event in events) {
       body.write('data: ${event is String ? event : jsonEncode(event)}\n\n');
@@ -269,4 +274,89 @@ void main() {
       );
     });
   });
+
+  // DeepSeek's thinking mode refuses the request after a tool call unless
+  // the turn's reasoning comes back with it.
+  test(
+    'DeepSeek gets its reasoning back in the request after a tool call',
+    () async {
+      final service = DeepSeekService(apiKey: 'k');
+      final adapter = _SseAdapter(
+        [
+          {
+            'choices': [
+              {
+                'delta': {'reasoning_content': 'Look up '},
+              },
+            ],
+          },
+          {
+            'choices': [
+              {
+                'delta': {'reasoning_content': 'the weather.'},
+              },
+            ],
+          },
+          {
+            'choices': [
+              {
+                'delta': {
+                  'tool_calls': [
+                    {
+                      'index': 0,
+                      'id': 'call_1',
+                      'type': 'function',
+                      'function': {
+                        'name': 'weather',
+                        'arguments': '{"city":"Helsinki"}',
+                      },
+                    },
+                  ],
+                },
+                'finish_reason': 'tool_calls',
+              },
+            ],
+          },
+          '[DONE]',
+        ],
+        later: [
+          [
+            {
+              'choices': [
+                {
+                  'delta': {'content': 'Sunny.'},
+                  'finish_reason': 'stop',
+                },
+              ],
+            },
+            '[DONE]',
+          ],
+        ],
+      );
+      service.dio.httpClientAdapter = adapter;
+      final coordinator = ToolCoordinator(
+        service: service,
+        tools: [
+          RegisteredTool(
+            definition: _tools.first,
+            handler: (call, {cancelToken}) async =>
+                ToolResult(toolCallId: call.id, content: 'sunny'),
+          ),
+        ],
+      );
+
+      final outcome = await coordinator.run(
+        MessagesContext([
+          ChatMessage(content: 'Weather in Helsinki?', role: 'user'),
+        ]),
+        model: 'deepseek-v4-pro',
+      );
+
+      expect(outcome.finalText, 'Sunny.');
+      expect(adapter.bodies, hasLength(2));
+      final sent = adapter.bodies[1]['messages'] as List;
+      final assistant = sent.firstWhere((m) => m['role'] == 'assistant') as Map;
+      expect(assistant['reasoning_content'], 'Look up the weather.');
+    },
+  );
 }

@@ -50,11 +50,12 @@ class AnthropicService extends BaseStreamingAiService {
         })
         .toList();
 
+    // No temperature: from Opus 4.7 on, Claude answers any value but its
+    // default with a 400, so every model keeps its own.
     final payload = <String, dynamic>{
       'model': model,
       'messages': anthropicMessages,
       'max_tokens': maxTokens,
-      'temperature': temperature,
       'stream': stream,
     };
 
@@ -87,7 +88,6 @@ class AnthropicService extends BaseStreamingAiService {
       'model': model,
       'messages': _buildToolMessages(messages),
       'max_tokens': maxTokens,
-      'temperature': temperature,
       'stream': stream,
     };
     if (systemPrompts.isNotEmpty)

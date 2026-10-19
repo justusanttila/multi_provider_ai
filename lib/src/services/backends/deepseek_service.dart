@@ -41,6 +41,9 @@ class DeepSeekService extends BaseStreamingAiService {
       temperature: temperature,
       maxTokens: maxTokens,
       stream: stream,
+      // Thinking mode answers a request that continues a tool call with a
+      // 400 unless the turn's reasoning comes back with it.
+      returnReasoning: true,
     );
   }
 }

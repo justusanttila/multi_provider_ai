@@ -37,6 +37,10 @@ class OpenAIService extends BaseStreamingAiService {
       temperature: temperature,
       maxTokens: maxTokens,
       stream: stream,
+      // The reasoning models (o-series, GPT-5 on) refuse `max_tokens` and
+      // any temperature but their own; every current model takes this.
+      sendTemperature: false,
+      maxTokensField: 'max_completion_tokens',
     );
   }
 

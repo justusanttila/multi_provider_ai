@@ -569,6 +569,7 @@ class ToolCoordinator {
           content: turn.text,
           role: 'assistant',
           toolCalls: turn.toolCalls,
+          thinkingContent: turn.thinking.isEmpty ? null : turn.thinking,
         ),
       );
       if (turn.toolCalls.isEmpty) {

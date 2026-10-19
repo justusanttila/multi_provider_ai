@@ -21,6 +21,13 @@ void main() {
         reason: 'All backend displayNames should be unique',
       );
     });
+
+    test('only backends that still send a temperature support one', () {
+      expect(
+        ApiBackend.values.where((backend) => !backend.supportsTemperature),
+        unorderedEquals([ApiBackend.anthropic, ApiBackend.openai]),
+      );
+    });
   });
 
   group('ApiConfig', () {

@@ -133,6 +133,14 @@ enum ApiBackend {
     }
   }
 
+  /// Whether this backend honors a caller-chosen temperature. Anthropic and
+  /// OpenAI no longer receive one (their current models refuse any value but
+  /// their own), so a temperature control should not be offered for them.
+  bool get supportsTemperature => switch (this) {
+    ApiBackend.anthropic || ApiBackend.openai => false,
+    _ => true,
+  };
+
   static ApiBackend fromString(String value) {
     return ApiBackend.values.firstWhere(
       (e) => e.name == value,

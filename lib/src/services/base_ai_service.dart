@@ -339,9 +339,11 @@ abstract class BaseStreamingAiService extends AiService
         'Assistant tool response finish reason must be text or null.',
       );
     final usage = data['usage'];
+    final reasoning = message['reasoning_content'] ?? message['reasoning'];
     return ToolTurn(
       text: content as String? ?? '',
       toolCalls: calls,
+      thinking: reasoning is String ? reasoning : '',
       stopReason: finishReason as String?,
       inputTokens: usage is Map
           ? _usageToken(usage, const ['prompt_tokens', 'input_tokens'])
@@ -466,6 +468,14 @@ abstract class BaseStreamingAiService extends AiService
     final text = StringBuffer();
     final turn = ToolStreamTurn._();
     var announcedToolCall = false;
+    // Kept as well as shown: a backend that needs its reasoning back while
+    // the tool loop runs reads it from the turn.
+    final reasoning = StringBuffer();
+    Future<void> keepThinking(String thinking) async {
+      reasoning.write(thinking);
+      await onThinking?.call(thinking);
+    }
+
     Future<void> emitText(String content) async {
       if (content.isEmpty) return;
       await for (final parsed in parseThinkingTokens(content, text)) {
@@ -474,7 +484,7 @@ abstract class BaseStreamingAiService extends AiService
         if (sanitized.type == ChunkType.thinking) {
           final thinking = sanitized.thinkingContent;
           if (thinking != null && thinking.isNotEmpty) {
-            await onThinking?.call(thinking);
+            await keepThinking(thinking);
           }
         } else {
           final visibleText = sanitized.textContent;
@@ -488,7 +498,7 @@ abstract class BaseStreamingAiService extends AiService
     final sink = ToolStreamSink._(
       text: emitText,
       thinking: (thinking) async {
-        if (thinking.isNotEmpty) await onThinking?.call(thinking);
+        if (thinking.isNotEmpty) await keepThinking(thinking);
       },
       toolCallStarted: () async {
         if (announcedToolCall) return;
@@ -522,7 +532,7 @@ abstract class BaseStreamingAiService extends AiService
       if (sanitized.type == ChunkType.thinking) {
         final thinking = sanitized.thinkingContent;
         if (thinking != null && thinking.isNotEmpty) {
-          await onThinking?.call(thinking);
+          await keepThinking(thinking);
         }
       } else {
         final visibleText = sanitized.textContent;
@@ -537,7 +547,7 @@ abstract class BaseStreamingAiService extends AiService
       if (sanitized.type == ChunkType.thinking) {
         final thinking = sanitized.thinkingContent;
         if (thinking != null && thinking.isNotEmpty) {
-          await onThinking?.call(thinking);
+          await keepThinking(thinking);
         }
       } else {
         final visibleText = sanitized.textContent;
@@ -630,6 +640,7 @@ abstract class BaseStreamingAiService extends AiService
     return ToolTurn(
       text: _stripSpecialEndTokens(text.toString()),
       toolCalls: completeCalls,
+      thinking: reasoning.toString(),
       stopReason: stopReason,
       inputTokens: turn.inputTokens,
       outputTokens: outputTokens,
