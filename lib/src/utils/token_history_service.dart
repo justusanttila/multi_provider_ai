@@ -8,11 +8,16 @@ class TokenCall {
   final TokenCount outTokens;
   final String type; // e.g., 'send', 'retry', 'next_chapter'
 
+  /// Optional caller-chosen id, so a record kept elsewhere about this call
+  /// (such as a context breakdown) can be matched exactly.
+  final String? ref;
+
   TokenCall({
     required this.timestamp,
     required this.inTokens,
     required this.outTokens,
     required this.type,
+    this.ref,
   });
 
   Map<String, dynamic> toJson() => {
@@ -22,6 +27,7 @@ class TokenCall {
     'outTokens': outTokens.tokens,
     'outTokensApproximated': outTokens.isApproximation,
     'type': type,
+    if (ref != null) 'ref': ref,
   };
 
   factory TokenCall.fromJson(Map<String, dynamic> json) => TokenCall(
@@ -35,6 +41,7 @@ class TokenCall {
       json['outTokensApproximated'] ?? false,
     ),
     type: json['type'] ?? 'unknown', // Fallback for old entries
+    ref: json['ref'] as String?,
   );
 }
 
@@ -45,8 +52,9 @@ class TokenHistoryService {
   static Future<void> addCall(
     TokenCount inTokens,
     TokenCount outTokens,
-    String type,
-  ) async {
+    String type, {
+    String? ref,
+  }) async {
     final prefs = await SharedPreferences.getInstance();
     final historyJson = prefs.getString(_key) ?? '[]';
     final history = (jsonDecode(historyJson) as List)
@@ -59,6 +67,7 @@ class TokenHistoryService {
         inTokens: inTokens,
         outTokens: outTokens,
         type: type,
+        ref: ref,
       ),
     );
 

@@ -6,6 +6,8 @@ import 'package:dio/dio.dart';
 import '../models/ai_context_result.dart';
 import '../models/chat_message.dart';
 import '../models/tool_calling.dart';
+import '../utils/token_history_service.dart';
+import '../utils/token_service.dart';
 import 'ai_service.dart';
 import 'base_ai_service.dart';
 import 'tool_failures.dart';
@@ -287,6 +289,8 @@ class ToolCoordinator {
     required List<RegisteredTool> tools,
     this.options = const ToolRunOptions(),
     bool autoApproveRequiredTools = false,
+    this.historyType,
+    this.historyRef,
   }) : tools = List.unmodifiable(List<RegisteredTool>.from(tools)) {
     _autoApproveRequiredTools = autoApproveRequiredTools;
     ToolValidator.validateDefinitions(
@@ -303,6 +307,16 @@ class ToolCoordinator {
   final AiService service;
   final List<RegisteredTool> tools;
   final ToolRunOptions options;
+
+  /// When set, every run (or resumed run) writes one token-history entry of
+  /// this type covering all its model rounds, including runs that end
+  /// cancelled or failed after a request went out. Tool turns do not record
+  /// history themselves, unlike the plain text methods.
+  final String? historyType;
+
+  /// Passed to [TokenHistoryService.addCall] so the caller can match the
+  /// entry to its own records.
+  final String? historyRef;
   late bool _autoApproveRequiredTools;
 
   void setAutoApproveRequiredTools(bool enabled) {
@@ -449,6 +463,73 @@ class ToolCoordinator {
     int initialRounds = 0,
     int initialCallsUsed = 0,
   }) async {
+    final tally = _UsageTally();
+    try {
+      return await _runLoop(
+        messages,
+        tally: tally,
+        model: model,
+        cancelToken: cancelToken,
+        toolChoice: toolChoice,
+        onEvent: onEvent,
+        initialRounds: initialRounds,
+        initialCallsUsed: initialCallsUsed,
+      );
+    } finally {
+      await _recordUsage(tally);
+    }
+  }
+
+  Future<void> _recordUsage(_UsageTally tally) async {
+    final type = historyType;
+    if (type == null) return;
+    final total = tally.total();
+    if (total == null) return;
+    try {
+      await TokenHistoryService.addCall(
+        total.input,
+        total.output,
+        type,
+        ref: historyRef,
+      );
+    } catch (_) {
+      // Bookkeeping must never change how a run ends.
+    }
+  }
+
+  TokenCount _estimateRequestTokens(List<ChatMessage> messages, String model) {
+    final conversation = TokenService.countChatMessagesTokens(
+      messages,
+      model: model,
+    );
+    final toolText = jsonEncode(
+      tools.map((tool) => tool.definition.toJson()).toList(),
+    );
+    final toolTokens = TokenService.countTokens(toolText, model: model);
+    return TokenCount(
+      conversation.tokens + toolTokens.tokens,
+      conversation.isApproximation || toolTokens.isApproximation,
+    );
+  }
+
+  TokenCount _estimateTurnTokens(ToolTurn turn, String model) {
+    final text = StringBuffer(turn.text)..write(turn.thinking);
+    for (final call in turn.toolCalls) {
+      text.write(jsonEncode(call.toJson()));
+    }
+    return TokenService.countTokens(text.toString(), model: model);
+  }
+
+  Future<ToolRunOutcome> _runLoop(
+    List<ChatMessage> messages, {
+    required _UsageTally tally,
+    required String model,
+    CancelToken? cancelToken,
+    ToolChoice toolChoice = const ToolChoice.auto(),
+    ToolRunEventListener? onEvent,
+    int initialRounds = 0,
+    int initialCallsUsed = 0,
+  }) async {
     if ((toolChoice is ToolChoiceNamed || toolChoice is ToolChoiceRequired) &&
         !service.toolCapabilities.forcedToolChoice) {
       return _failed(
@@ -478,6 +559,9 @@ class ToolCoordinator {
     while (rounds < options.maxRounds) {
       if (cancelToken?.isCancelled == true)
         return _cancelled(messages, rounds, callsUsed, onEvent);
+      if (historyType != null) {
+        tally.beginRequest(_estimateRequestTokens(messages, model));
+      }
       final generated = await _generate(
         messages,
         model,
@@ -486,7 +570,15 @@ class ToolCoordinator {
         onEvent,
         rounds,
         callsUsed,
+        tally,
       );
+      if (generated.turn case final completed? when historyType != null) {
+        tally.finishRequest(
+          reportedInput: completed.inputTokens,
+          reportedOutput: completed.outputTokens,
+          estimatedOutput: () => _estimateTurnTokens(completed, model),
+        );
+      }
       if (generated.invalidArguments case final failure?) {
         rounds++;
         if (invalidArgumentRetries < options.maxInvalidArgumentRetries &&
@@ -696,6 +788,7 @@ class ToolCoordinator {
     ToolRunEventListener? onEvent,
     int rounds,
     int callsUsed,
+    _UsageTally tally,
   ) async {
     try {
       final context = MessagesContext(messages);
@@ -714,6 +807,7 @@ class ToolCoordinator {
               temperature: options.temperature,
               maxTokens: options.maxTokens,
               onThinking: (text) async {
+                tally.addStreamed(text);
                 if (text.isNotEmpty) emittedVisibleOutput = true;
                 await _emit(
                   onEvent,
@@ -721,6 +815,7 @@ class ToolCoordinator {
                 );
               },
               onText: (text) async {
+                tally.addStreamed(text);
                 if (text.isNotEmpty) emittedVisibleOutput = true;
                 await _emit(
                   onEvent,
@@ -1176,6 +1271,74 @@ class _BatchExecution {
   final List<PendingToolCall> calls;
   final bool cancelled;
   final bool uncertain;
+}
+
+/// Adds up the tokens of every model request in one run. A request that never
+/// produced a turn (cancelled, failed, or rejected) still counts the input it
+/// sent and whatever text had already streamed out of it, so a stopped run is
+/// recorded as spent the way the partial reply it leaves behind is kept.
+class _UsageTally {
+  int _input = 0;
+  int _output = 0;
+  bool _approximate = false;
+  bool _any = false;
+  TokenCount? _pending;
+  final StringBuffer _streamed = StringBuffer();
+
+  void beginRequest(TokenCount estimatedInput) {
+    _flushPending();
+    _pending = estimatedInput;
+    _any = true;
+  }
+
+  /// Text (or reasoning) already delivered by the request in flight.
+  void addStreamed(String text) => _streamed.write(text);
+
+  void finishRequest({
+    required int? reportedInput,
+    required int? reportedOutput,
+    required TokenCount Function() estimatedOutput,
+  }) {
+    final estimate = _pending;
+    _pending = null;
+    _streamed.clear();
+    if (reportedInput != null) {
+      _input += reportedInput;
+    } else if (estimate != null) {
+      _input += estimate.tokens;
+      _approximate = _approximate || estimate.isApproximation;
+    }
+    if (reportedOutput != null) {
+      _output += reportedOutput;
+    } else {
+      final out = estimatedOutput();
+      _output += out.tokens;
+      _approximate = _approximate || out.isApproximation;
+    }
+  }
+
+  void _flushPending() {
+    final pending = _pending;
+    if (pending == null) return;
+    _input += pending.tokens;
+    _approximate = _approximate || pending.isApproximation;
+    _pending = null;
+    if (_streamed.isNotEmpty) {
+      final partial = TokenService.countTokens(_streamed.toString());
+      _output += partial.tokens;
+      _approximate = _approximate || partial.isApproximation;
+      _streamed.clear();
+    }
+  }
+
+  ({TokenCount input, TokenCount output})? total() {
+    if (!_any) return null;
+    _flushPending();
+    return (
+      input: TokenCount(_input, _approximate),
+      output: TokenCount(_output, _approximate),
+    );
+  }
 }
 
 class _Generation {
