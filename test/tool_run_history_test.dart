@@ -48,8 +48,8 @@ class _StepService implements AiService, ToolCapabilitiesProvider {
     String type = 'unknown',
   }) async {
     final step = steps.removeAt(0);
-    if (step is Object && step is! ToolTurn) throw step;
-    return step as ToolTurn;
+    if (step is ToolTurn) return step;
+    throw step;
   }
 }
 
