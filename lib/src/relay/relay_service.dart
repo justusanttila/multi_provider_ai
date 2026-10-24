@@ -211,6 +211,13 @@ class RelayHost {
 
   final AiService local;
 
+  /// The tool features a client can count on through this host: the local
+  /// provider's, less streamed tool calls, which the protocol carries only
+  /// whole. The host announces them so the client's [RelayAiService] can
+  /// claim them.
+  ToolCapabilities get toolCapabilities =>
+      local.toolCapabilities.withoutStreamedToolCalls();
+
   /// Answers a request as it arrived over the wire. One this version can't
   /// read is answered with an error when it names its id, and dropped when
   /// it doesn't.

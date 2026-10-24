@@ -240,6 +240,26 @@ void main() {
     expect(wire.sent.single.keys, unorderedEquals(['v', 'id', 'kind']));
   });
 
+  test('the host announces what its provider does with tools, '
+      'less streamed calls', () {
+    final host = RelayHost(
+      _Capable(ToolCapabilities.openAiCompatibleStreaming),
+    );
+    final announced = ToolCapabilities.fromJson(host.toolCapabilities.toJson());
+    expect(announced.toJson(), {
+      ...ToolCapabilities.openAiCompatibleStreaming.toJson(),
+      'streamingToolCalls': false,
+    });
+    expect(
+      RelayHost(local).toolCapabilities.toJson(),
+      ToolCapabilities.legacySupportsTools.toJson(),
+    );
+    expect(
+      ToolCapabilities.fromJson('nonsense').toJson(),
+      ToolCapabilities.none.toJson(),
+    );
+  });
+
   test('a failure on the host arrives as a RelayException', () async {
     local.error = DioException(
       requestOptions: RequestOptions(),
@@ -343,4 +363,11 @@ class _Cut implements RelayLink {
   @override
   Stream<RelayEvent> exchange(RelayRequest request) =>
       Stream.value(RelayChunk(request.id, StreamingChunk.text('Hi')));
+}
+
+class _Capable extends _Local implements ToolCapabilitiesProvider {
+  _Capable(this.toolCapabilities);
+
+  @override
+  final ToolCapabilities toolCapabilities;
 }

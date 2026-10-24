@@ -7,6 +7,9 @@ All notable changes to this package will be documented in this file.
 - Added the Relay provider: `RelayAiService` sends requests over an
   app-supplied `RelayLink` to a `RelayHost`, which runs them against a local
   provider on another device. Versioned JSON protocol in `relay_protocol.dart`.
+- `ToolCapabilities` reads and writes JSON, and `RelayHost.toolCapabilities`
+  gives what a relay can do with tools (whole tool turns, not streamed), for
+  the relay to announce and the app to pass to `RelayAiService`.
 - Tool calls stream by default on every tool-capable backend. Anthropic's
   tool_use events are read natively; the rest use OpenAI-format deltas.
 - Hardened non-streaming tool calling with immutable, persistable tool models

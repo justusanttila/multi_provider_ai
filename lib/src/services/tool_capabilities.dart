@@ -44,6 +44,38 @@ class ToolCapabilities {
   final bool parallelToolCalls;
   final bool forcedToolChoice;
   final bool toolResultContinuation;
+
+  /// These features without [streamingToolCalls], for a transport that
+  /// carries tool calls only whole, such as the relay.
+  ToolCapabilities withoutStreamedToolCalls() => ToolCapabilities(
+    nonStreamingToolCalls: nonStreamingToolCalls,
+    parallelToolCalls: parallelToolCalls,
+    forcedToolChoice: forcedToolChoice,
+    toolResultContinuation: toolResultContinuation,
+  );
+
+  /// The features that hold, by name, as a relay announces them.
+  Map<String, bool> toJson() => {
+    'nonStreamingToolCalls': nonStreamingToolCalls,
+    'streamingToolCalls': streamingToolCalls,
+    'parallelToolCalls': parallelToolCalls,
+    'forcedToolChoice': forcedToolChoice,
+    'toolResultContinuation': toolResultContinuation,
+  };
+
+  /// Reads [toJson]'s map. Anything else, or a feature it doesn't name,
+  /// counts as unsupported.
+  factory ToolCapabilities.fromJson(Object? json) {
+    if (json is! Map) return none;
+    bool has(String name) => json[name] == true;
+    return ToolCapabilities(
+      nonStreamingToolCalls: has('nonStreamingToolCalls'),
+      streamingToolCalls: has('streamingToolCalls'),
+      parallelToolCalls: has('parallelToolCalls'),
+      forcedToolChoice: has('forcedToolChoice'),
+      toolResultContinuation: has('toolResultContinuation'),
+    );
+  }
 }
 
 /// Implemented by package backends that can report verified capabilities.
