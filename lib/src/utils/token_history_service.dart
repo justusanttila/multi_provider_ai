@@ -1,5 +1,8 @@
 import 'dart:convert';
-import 'package:shared_preferences/shared_preferences.dart';
+// Shared preferences in a Flutter app; memory in plain Dart, which has no
+// plugins.
+import 'token_history_store.dart'
+    if (dart.library.ui) 'token_history_store_prefs.dart';
 import './token_service.dart';
 
 class TokenCall {
@@ -55,8 +58,7 @@ class TokenHistoryService {
     String type, {
     String? ref,
   }) async {
-    final prefs = await SharedPreferences.getInstance();
-    final historyJson = prefs.getString(_key) ?? '[]';
+    final historyJson = await readTokenHistory(_key) ?? '[]';
     final history = (jsonDecode(historyJson) as List)
         .map((e) => TokenCall.fromJson(e))
         .toList();
@@ -75,22 +77,20 @@ class TokenHistoryService {
       history.removeAt(0); // Remove oldest
     }
 
-    await prefs.setString(
+    await writeTokenHistory(
       _key,
       jsonEncode(history.map((e) => e.toJson()).toList()),
     );
   }
 
   static Future<List<TokenCall>> getHistory() async {
-    final prefs = await SharedPreferences.getInstance();
-    final historyJson = prefs.getString(_key) ?? '[]';
+    final historyJson = await readTokenHistory(_key) ?? '[]';
     return (jsonDecode(historyJson) as List)
         .map((e) => TokenCall.fromJson(e))
         .toList();
   }
 
   static Future<void> clearHistory() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.remove(_key);
+    await clearTokenHistory(_key);
   }
 }
