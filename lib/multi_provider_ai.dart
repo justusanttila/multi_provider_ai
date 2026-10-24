@@ -41,6 +41,10 @@ export 'src/services/tool_coordinator.dart';
 export 'src/services/tool_failures.dart';
 export 'src/services/tool_validation.dart';
 
+// Relay: generating on another of the account's devices
+export 'src/relay/relay_protocol.dart';
+export 'src/relay/relay_service.dart';
+
 // Backends
 export 'src/services/backends/openai_service.dart';
 export 'src/services/backends/anthropic_service.dart';

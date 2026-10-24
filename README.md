@@ -172,6 +172,34 @@ application, then continue with its confirmed `ToolResult` through
 Inspect `service.toolCapabilities` before enabling optional features. The
 legacy `supportsTools` getter remains available for existing integrations.
 
+## Relay
+
+`RelayAiService` generates on another of the user's devices, such as a PC
+running Ollama or LM Studio, so a phone can use a local model. The app builds
+the prompt as for any provider and hands each request to a `RelayLink`, its
+own transport. On the other device a `RelayHost` runs the request against a
+local `AiService` and answers with events.
+
+The package only defines what goes inside the messages: plain JSON with a
+protocol version (`RelayProtocol.version`), so an app and a relay that update
+at different times fail with an error rather than misread each other. Only
+what a provider reads is sent; message ids, order and timestamps stay on the
+device. Sealing the messages, the channel and knowing whether the other device
+is online belong to the transport.
+
+```dart
+final relay = RelayAiService(myLink);
+await for (final chunk in relay.generateTextStream(context, model: 'llama3')) {
+  // ...
+}
+
+// On the relay device, for each request that arrives:
+RelayHost(localService).handleJson(requestJson).listen(sendBack);
+```
+
+Cancelling a request's `CancelToken` withdraws it, and the host cancels its
+local request.
+
 ## License
 
 MIT. See `LICENSE`.
