@@ -1,5 +1,7 @@
-import 'package:flutter/foundation.dart';
 import 'package:logger/logger.dart';
+
+/// A release build, in Flutter and in a compiled Dart program alike.
+const _releaseMode = bool.fromEnvironment('dart.vm.product');
 
 /// Log entry for debug display
 class DebugLogEntry {
@@ -32,7 +34,7 @@ class DebugPrinter extends LogPrinter {
 
   @override
   List<String> log(LogEvent event) {
-    if (kReleaseMode) {
+    if (_releaseMode) {
       return const [];
     }
 
@@ -92,7 +94,7 @@ class DebugPrinter extends LogPrinter {
 /// Global logger instance for the application
 final logger = Logger(
   filter: ProductionFilter(),
-  printer: kReleaseMode
+  printer: _releaseMode
       ? PrettyPrinter(
           methodCount: 1,
           errorMethodCount: 4,
@@ -102,13 +104,13 @@ final logger = Logger(
           dateTimeFormat: DateTimeFormat.none,
         )
       : DebugPrinter(),
-  level: kReleaseMode ? Level.warning : Level.trace,
+  level: _releaseMode ? Level.warning : Level.trace,
 );
 
 /// Logger utility class for consistent logging across the app
 class AppLogger {
   static void debug(String message, [dynamic error, StackTrace? stackTrace]) {
-    if (kReleaseMode) return;
+    if (_releaseMode) return;
     logger.d(message, error: error, stackTrace: stackTrace);
   }
 

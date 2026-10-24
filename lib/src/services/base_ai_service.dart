@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
-import 'package:flutter/foundation.dart' show protected;
+import 'package:meta/meta.dart' show protected;
 import 'package:json_repair_flutter/json_repair_flutter.dart';
 import 'package:retry/retry.dart';
 
