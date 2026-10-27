@@ -36,6 +36,7 @@ export 'src/services/model_fetch_exception.dart';
 export 'src/services/shared/auth_strategies.dart';
 export 'src/services/shared/backend_config.dart';
 export 'src/services/shared/request_builder.dart';
+export 'src/services/streaming_tool_turns.dart';
 export 'src/services/tool_capabilities.dart';
 export 'src/services/tool_coordinator.dart';
 export 'src/services/tool_failures.dart';

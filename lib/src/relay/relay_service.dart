@@ -7,6 +7,7 @@ import '../models/ai_context_result.dart';
 import '../models/tool_calling.dart';
 import '../services/ai_service.dart';
 import '../services/streaming_chunk.dart';
+import '../services/streaming_tool_turns.dart';
 import '../services/tool_capabilities.dart';
 import 'relay_protocol.dart';
 
@@ -23,7 +24,8 @@ abstract interface class RelayLink {
 /// runs the request against its own local provider (see [RelayHost]). The
 /// prompt is built here exactly as for any other provider, so the host
 /// needs no copy of what the app holds.
-class RelayAiService implements AiService, ToolCapabilitiesProvider {
+class RelayAiService
+    implements AiService, ToolCapabilitiesProvider, StreamingToolTurns {
   RelayAiService(
     this.link, {
     this.toolCapabilities = ToolCapabilities.legacySupportsTools,
@@ -114,6 +116,80 @@ class RelayAiService implements AiService, ToolCapabilitiesProvider {
     throw _unexpected(event);
   }
 
+  /// The host's provider picks its own tool, so [toolChoice] stays here.
+  @override
+  Future<ToolTurn> generateToolTurnWithOptions(
+    AIContextResult context, {
+    required String model,
+    required List<ToolDefinition> tools,
+    CancelToken? cancelToken,
+    ToolChoice toolChoice = const ToolChoice.auto(),
+    double temperature = 0.6,
+    int maxTokens = 4096,
+  }) async {
+    final event = await _answer(
+      _request(
+        RelayRequestKind.toolTurn,
+        context,
+        model: model,
+        tools: tools,
+        temperature: temperature,
+        maxTokens: maxTokens,
+        type: 'tool_turn',
+      ),
+      cancelToken,
+    );
+    if (event is RelayTurn) return event.turn;
+    throw _unexpected(event);
+  }
+
+  /// Streams a tool turn from a host that announced `streamingToolCalls`:
+  /// the reply shows as the host's model writes it, rather than all at once
+  /// when the turn ends.
+  @override
+  Future<ToolTurn> generateToolTurnStreamWithOptions(
+    AIContextResult context, {
+    required String model,
+    required List<ToolDefinition> tools,
+    required FutureOr<void> Function(String text) onText,
+    FutureOr<void> Function(String text)? onThinking,
+    FutureOr<void> Function()? onToolCallStarted,
+    CancelToken? cancelToken,
+    ToolChoice toolChoice = const ToolChoice.auto(),
+    double temperature = 0.6,
+    int maxTokens = 4096,
+  }) async {
+    final request = _request(
+      RelayRequestKind.toolTurnStream,
+      context,
+      model: model,
+      tools: tools,
+      temperature: temperature,
+      maxTokens: maxTokens,
+      type: 'tool_turn',
+    );
+    await for (final event in _events(request, cancelToken)) {
+      switch (event) {
+        case RelayChunk(:final chunk) when chunk.type == ChunkType.text:
+          await onText(chunk.textContent ?? '');
+        case RelayChunk(:final chunk) when chunk.type == ChunkType.thinking:
+          await onThinking?.call(chunk.thinkingContent ?? '');
+        case RelayChunk():
+          break;
+        case RelayToolCallStarted():
+          await onToolCallStarted?.call();
+        case RelayTurn(:final turn):
+          return turn;
+        case RelayError(:final message):
+          throw RelayException(message);
+        default:
+          throw _unexpected(event);
+      }
+    }
+    _throwIfCancelled(cancelToken);
+    throw const RelayException('The relay stopped before the turn ended');
+  }
+
   @override
   Future<List<String>> fetchModels() async {
     final event = await _answer(
@@ -157,13 +233,19 @@ class RelayAiService implements AiService, ToolCapabilitiesProvider {
       if (event is RelayError) throw RelayException(event.message);
       return event;
     }
+    _throwIfCancelled(cancelToken);
+    throw const RelayException('The relay stopped without answering');
+  }
+
+  /// A cancelled request ends with the same [DioException] the other
+  /// providers throw.
+  static void _throwIfCancelled(CancelToken? cancelToken) {
     if (cancelToken?.isCancelled ?? false) {
       throw DioException.requestCancelled(
         requestOptions: RequestOptions(),
         reason: cancelToken!.cancelError?.error,
       );
     }
-    throw const RelayException('The relay stopped without answering');
   }
 
   /// [request]'s events, ending early when [cancelToken] is cancelled.
@@ -212,11 +294,16 @@ class RelayHost {
   final AiService local;
 
   /// The tool features a client can count on through this host: the local
-  /// provider's, less streamed tool calls, which the protocol carries only
-  /// whole. The host announces them so the client's [RelayAiService] can
-  /// claim them.
-  ToolCapabilities get toolCapabilities =>
-      local.toolCapabilities.withoutStreamedToolCalls();
+  /// provider's, with streamed tool calls only when the local provider can
+  /// stream a whole turn ([StreamingToolTurns]). The host announces them so
+  /// the client's [RelayAiService] can claim them; a client that sees no
+  /// `streamingToolCalls` (or a host from before them) asks for whole turns.
+  ToolCapabilities get toolCapabilities {
+    final capabilities = local.toolCapabilities;
+    return local is StreamingToolTurns
+        ? capabilities
+        : capabilities.withoutStreamedToolCalls();
+  }
 
   /// Answers a request as it arrived over the wire. One this version can't
   /// read is answered with an error when it names its id, and dropped when
@@ -300,9 +387,59 @@ class RelayHost {
             type: request.type,
           ),
         );
+      case RelayRequestKind.toolTurnStream:
+        yield* _streamTurn(request, cancelToken);
       case RelayRequestKind.models:
         yield RelayModels(request.id, await local.fetchModels());
     }
+  }
+
+  /// A tool turn as the local model writes it, ending with the whole turn.
+  Stream<RelayEvent> _streamTurn(
+    RelayRequest request,
+    CancelToken cancelToken,
+  ) {
+    final local = this.local;
+    if (local is! StreamingToolTurns ||
+        !local.toolCapabilities.streamingToolCalls) {
+      return Stream.error(
+        const RelayException("This relay's server can't stream tool calls"),
+      );
+    }
+    final controller = StreamController<RelayEvent>();
+    controller.onListen = () async {
+      try {
+        final turn = await (local as StreamingToolTurns)
+            .generateToolTurnStreamWithOptions(
+              request.context,
+              model: request.model,
+              tools: request.tools,
+              temperature: request.temperature,
+              maxTokens: request.maxTokens,
+              cancelToken: cancelToken,
+              onText: (text) {
+                if (text.isEmpty) return;
+                controller.add(
+                  RelayChunk(request.id, StreamingChunk.text(text)),
+                );
+              },
+              onThinking: (thinking) {
+                if (thinking.isEmpty) return;
+                controller.add(
+                  RelayChunk(request.id, StreamingChunk.thinking(thinking)),
+                );
+              },
+              onToolCallStarted: () =>
+                  controller.add(RelayToolCallStarted(request.id)),
+            );
+        controller.add(RelayTurn(request.id, turn));
+      } catch (error, stack) {
+        controller.addError(error, stack);
+      } finally {
+        await controller.close();
+      }
+    };
+    return controller.stream;
   }
 
   static String _describe(Object error) => switch (error) {

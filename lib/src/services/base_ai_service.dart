@@ -17,13 +17,14 @@ import './ai_service.dart';
 import './streaming_chunk.dart';
 import './thinking_token_parser.dart';
 import './shared/request_builder.dart';
+import './streaming_tool_turns.dart';
 import './tool_capabilities.dart';
 import './tool_failures.dart';
 import './tool_validation.dart';
 
 /// Base class for AI services that support streaming responses
 abstract class BaseStreamingAiService extends AiService
-    implements ToolCapabilitiesProvider {
+    implements ToolCapabilitiesProvider, StreamingToolTurns {
   final Dio dio;
   ThinkingTokenParser _thinkingParser;
   final StringBuffer _autoDetectProbeBuffer = StringBuffer();
@@ -370,6 +371,7 @@ abstract class BaseStreamingAiService extends AiService
 
   /// Tool-turn variant with request controls, kept off [AiService] so older
   /// third-party `implements AiService` classes remain source-compatible.
+  @override
   Future<ToolTurn> generateToolTurnWithOptions(
     AIContextResult context, {
     required String model,
@@ -423,6 +425,7 @@ abstract class BaseStreamingAiService extends AiService
   /// deltas are buffered until their JSON arguments are complete and can be
   /// validated as one atomic [ToolTurn]. Events are read in the OpenAI
   /// format unless a backend overrides [readToolStreamEvent].
+  @override
   Future<ToolTurn> generateToolTurnStreamWithOptions(
     AIContextResult context, {
     required String model,

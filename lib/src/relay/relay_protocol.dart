@@ -14,6 +14,11 @@ enum RelayRequestKind {
   /// One model turn, with any tool calls it makes.
   toolTurn,
 
+  /// One model turn as the local model writes it: its text and thinking as
+  /// chunks, a [RelayToolCallStarted] when a tool call begins, and the whole
+  /// turn last. Only sent to a host that announces `streamingToolCalls`.
+  toolTurnStream,
+
   /// The models the host's local provider offers.
   models,
 }
@@ -176,6 +181,7 @@ sealed class RelayEvent {
           for (final model in json['models'] as List) model as String,
         ]),
         'done' => RelayDone(id),
+        'toolCall' => RelayToolCallStarted(id),
         'error' => RelayError(id, json['message'] as String? ?? ''),
         _ => throw RelayFormatException('Unknown event kind', requestId: id),
       };
@@ -234,7 +240,8 @@ final class RelayText extends RelayEvent {
   };
 }
 
-/// A model turn, for a [RelayRequestKind.toolTurn] request.
+/// A model turn, for a [RelayRequestKind.toolTurn] request, and the last
+/// event of a [RelayRequestKind.toolTurnStream] one.
 final class RelayTurn extends RelayEvent {
   const RelayTurn(super.requestId, this.turn);
 
@@ -261,6 +268,19 @@ final class RelayModels extends RelayEvent {
     'id': requestId,
     'kind': 'models',
     'models': models,
+  };
+}
+
+/// A streamed tool turn has begun a tool call, which comes whole in the
+/// [RelayTurn] that ends it.
+final class RelayToolCallStarted extends RelayEvent {
+  const RelayToolCallStarted(super.requestId);
+
+  @override
+  Map<String, Object?> toJson() => {
+    'v': RelayProtocol.version,
+    'id': requestId,
+    'kind': 'toolCall',
   };
 }
 

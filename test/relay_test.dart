@@ -240,6 +240,110 @@ void main() {
     expect(wire.sent.single.keys, unorderedEquals(['v', 'id', 'kind']));
   });
 
+  group('a streamed tool turn', () {
+    late _Streaming streaming;
+
+    setUp(() {
+      streaming = _Streaming();
+      final host = RelayHost(streaming);
+      wire = _Wire(host);
+      relay = RelayAiService(
+        wire,
+        toolCapabilities: ToolCapabilities.fromJson(
+          host.toolCapabilities.toJson(),
+        ),
+      );
+    });
+
+    test('is announced by a host whose server streams turns', () {
+      expect(relay.toolCapabilities.streamingToolCalls, isTrue);
+    });
+
+    test('shows its text as the host writes it, then its calls', () async {
+      final shown = <String>[];
+      var started = 0;
+      final turn = await relay.generateToolTurnStreamWithOptions(
+        context,
+        model: 'qwen',
+        tools: [_lookUp],
+        temperature: 0.3,
+        maxTokens: 200,
+        onText: shown.add,
+        onThinking: (thinking) => shown.add('($thinking)'),
+        onToolCallStarted: () => started++,
+      );
+
+      expect(shown, ['(Hmm)', 'Let me', ' check.']);
+      expect(started, 1);
+      expect(turn.toolCalls.single.arguments, {'word': 'sly'});
+      expect(wire.sent.single['kind'], 'toolTurnStream');
+      expect(streaming.temperature, 0.3);
+      expect(streaming.maxTokens, 200);
+    });
+
+    test('streams through the coordinator a chunk at a time', () async {
+      streaming.turn = ToolTurn(text: 'Let me check.');
+      final events = <ToolRunEvent>[];
+      final outcome = await ToolCoordinator(
+        service: relay,
+        tools: [
+          RegisteredTool(
+            definition: _lookUp,
+            handler: (call, {cancelToken}) async =>
+                ToolResult(toolCallId: call.id, content: 'sly: cunning'),
+          ),
+        ],
+      ).run(context, model: 'qwen', onEvent: events.add);
+
+      expect(outcome.finalText, 'Let me check.');
+      expect(
+        [
+          for (final event in events)
+            if (event.type == ToolRunEventType.assistantText &&
+                event.turn == null)
+              event.text,
+        ],
+        ['Let me', ' check.'],
+      );
+      expect(
+        events.map((event) => event.type),
+        isNot(contains(ToolRunEventType.toolCallPending)),
+      );
+    });
+
+    test('fails as a RelayException when the host does', () async {
+      streaming.error = StateError('llama.cpp went away');
+      await expectLater(
+        relay.generateToolTurnStreamWithOptions(
+          context,
+          model: 'qwen',
+          tools: [_lookUp],
+          onText: (_) {},
+        ),
+        throwsA(
+          isA<RelayException>().having(
+            (e) => e.message,
+            'message',
+            contains('llama.cpp went away'),
+          ),
+        ),
+      );
+    });
+
+    test('that stops before its turn is an error', () async {
+      final relay = RelayAiService(_Cut());
+      await expectLater(
+        relay.generateToolTurnStreamWithOptions(
+          context,
+          model: 'qwen',
+          tools: [_lookUp],
+          onText: (_) {},
+        ),
+        throwsA(isA<RelayException>()),
+      );
+    });
+  });
+
   test('the host announces what its provider does with tools, '
       'less streamed calls', () {
     final host = RelayHost(
@@ -363,6 +467,68 @@ class _Cut implements RelayLink {
   @override
   Stream<RelayEvent> exchange(RelayRequest request) =>
       Stream.value(RelayChunk(request.id, StreamingChunk.text('Hi')));
+}
+
+final _lookUp = ToolDefinition(
+  name: 'look_up',
+  description: 'Looks a word up',
+  inputSchema: {
+    'type': 'object',
+    'properties': {
+      'word': {'type': 'string'},
+    },
+  },
+);
+
+/// A local provider that streams its tool turns, as a llama.cpp server does.
+class _Streaming extends _Local
+    implements ToolCapabilitiesProvider, StreamingToolTurns {
+  _Streaming() {
+    turn = ToolTurn(
+      text: 'Let me check.',
+      toolCalls: [
+        ToolCall(id: 'call_1', name: 'look_up', arguments: {'word': 'sly'}),
+      ],
+    );
+  }
+
+  @override
+  ToolCapabilities get toolCapabilities =>
+      ToolCapabilities.openAiCompatibleStreaming;
+
+  @override
+  Future<ToolTurn> generateToolTurnStreamWithOptions(
+    AIContextResult context, {
+    required String model,
+    required List<ToolDefinition> tools,
+    required FutureOr<void> Function(String text) onText,
+    FutureOr<void> Function(String text)? onThinking,
+    FutureOr<void> Function()? onToolCallStarted,
+    CancelToken? cancelToken,
+    ToolChoice toolChoice = const ToolChoice.auto(),
+    double temperature = 0.6,
+    int maxTokens = 4096,
+  }) async {
+    _record(context, model, cancelToken, 'tool_turn');
+    this.temperature = temperature;
+    this.maxTokens = maxTokens;
+    await onThinking?.call('Hmm');
+    await onText('Let me');
+    await onText(' check.');
+    if (turn.toolCalls.isNotEmpty) await onToolCallStarted?.call();
+    return turn;
+  }
+
+  @override
+  Future<ToolTurn> generateToolTurnWithOptions(
+    AIContextResult context, {
+    required String model,
+    required List<ToolDefinition> tools,
+    CancelToken? cancelToken,
+    ToolChoice toolChoice = const ToolChoice.auto(),
+    double temperature = 0.6,
+    int maxTokens = 4096,
+  }) => generateToolTurn(context, model: model, tools: tools);
 }
 
 class _Capable extends _Local implements ToolCapabilitiesProvider {

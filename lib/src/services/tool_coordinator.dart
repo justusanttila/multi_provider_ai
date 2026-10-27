@@ -9,7 +9,7 @@ import '../models/tool_calling.dart';
 import '../utils/token_history_service.dart';
 import '../utils/token_service.dart';
 import 'ai_service.dart';
-import 'base_ai_service.dart';
+import 'streaming_tool_turns.dart';
 import 'tool_failures.dart';
 import 'tool_validation.dart';
 
@@ -792,10 +792,10 @@ class ToolCoordinator {
   ) async {
     try {
       final context = MessagesContext(messages);
-      if (service is BaseStreamingAiService &&
+      if (service is StreamingToolTurns &&
           service.toolCapabilities.streamingToolCalls) {
         var emittedVisibleOutput = false;
-        final streamingService = service as BaseStreamingAiService;
+        final streamingService = service as StreamingToolTurns;
         try {
           return _Generation.turn(
             await streamingService.generateToolTurnStreamWithOptions(
@@ -859,13 +859,13 @@ class ToolCoordinator {
           );
         }
       }
-      if (service is BaseStreamingAiService) {
+      if (service is StreamingToolTurns) {
         await _emit(
           onEvent,
           const ToolRunEvent(ToolRunEventType.toolCallPending),
         );
         return _Generation.turn(
-          await (service as BaseStreamingAiService).generateToolTurnWithOptions(
+          await (service as StreamingToolTurns).generateToolTurnWithOptions(
             context,
             model: model,
             tools: tools.map((tool) => tool.definition).toList(),

@@ -4,6 +4,12 @@ All notable changes to this package will be documented in this file.
 
 ## Unreleased
 
+- Tool turns stream over the relay: a host whose local provider can stream
+  them announces `streamingToolCalls` and answers a `toolTurnStream` request
+  with text and thinking chunks, a `toolCall` event when a call begins, and
+  the whole turn last. `ToolCoordinator` streams through any
+  `StreamingToolTurns` service, so the reply shows as the host's model writes
+  it. Hosts and apps from before keep using whole turns.
 - Added the Relay provider: `RelayAiService` sends requests over an
   app-supplied `RelayLink` to a `RelayHost`, which runs them against a local
   provider on another device. Versioned JSON protocol in `relay_protocol.dart`.
