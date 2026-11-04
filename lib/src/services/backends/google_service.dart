@@ -5,10 +5,13 @@ import '../base_ai_service.dart';
 import '../model_fetch_exception.dart';
 import '../../models/ai_context_result.dart';
 import '../../models/chat_message.dart';
+import '../../models/tool_calling.dart';
 import '../../constants/api_config.dart';
 import '../../constants/message_roles.dart';
 import '../shared/backend_config.dart';
 import '../streaming_chunk.dart';
+import '../tool_capabilities.dart';
+import '../tool_failures.dart';
 import '../../utils/token_history_service.dart';
 import '../../utils/logger.dart';
 
@@ -22,10 +25,25 @@ class GoogleService extends BaseStreamingAiService {
           BaseOptions(
             baseUrl:
                 baseUrl ?? BackendConfig.forBackend(ApiBackend.google).baseUrl,
-            headers: {'Content-Type': 'application/json'},
+            headers: {
+              'Content-Type': 'application/json',
+              // The tool requests go through the shared request code, which
+              // adds no query parameters, so the key also rides as a header.
+              if (apiKey != null && apiKey.trim().isNotEmpty)
+                'x-goog-api-key': apiKey.trim(),
+            },
           ),
         ),
       );
+
+  /// Gemini's function calls may come without an id. The ones made up here
+  /// carry this prefix and are not sent back, since Gemini never saw them.
+  static const _localCallIdPrefix = 'gemini-call-';
+  static var _localCallCount = 0;
+
+  static String _localCallId() =>
+      '$_localCallIdPrefix${DateTime.now().microsecondsSinceEpoch}-'
+      '${_localCallCount++}';
 
   String _normalizedModel(String model) {
     final trimmed = model.trim();
@@ -139,6 +157,305 @@ class GoogleService extends BaseStreamingAiService {
   @override
   String getChatEndpoint(String model) =>
       _endpointForModel(model, stream: false);
+
+  @override
+  String getToolStreamEndpoint(String model) =>
+      '${_endpointForModel(model, stream: true)}?alt=sse';
+
+  @override
+  ToolCapabilities get toolCapabilities => const ToolCapabilities(
+    nonStreamingToolCalls: true,
+    streamingToolCalls: true,
+    parallelToolCalls: true,
+    forcedToolChoice: true,
+    toolResultContinuation: true,
+  );
+
+  @override
+  Map<String, dynamic> buildToolRequestPayload({
+    required List<ChatMessage> messages,
+    required String model,
+    required List<ToolDefinition> tools,
+    ToolChoice toolChoice = const ToolChoice.auto(),
+    double temperature = 0.6,
+    int maxTokens = 4096,
+    bool stream = false,
+  }) {
+    final systemPrompts = messages
+        .where((message) => message.role == MessageRole.system)
+        .map((message) => message.content.trim())
+        .where((content) => content.isNotEmpty)
+        .toList();
+    final payload = <String, dynamic>{
+      'contents': _buildToolContents(messages),
+      'generationConfig': {
+        'temperature': temperature,
+        'maxOutputTokens': maxTokens,
+      },
+      'tools': [
+        {
+          'functionDeclarations': [
+            for (final tool in tools)
+              {
+                'name': tool.name,
+                'description': tool.description,
+                // Full JSON Schema; the older `parameters` field takes only
+                // an OpenAPI subset.
+                'parametersJsonSchema': tool.inputSchema,
+              },
+          ],
+        },
+      ],
+      'toolConfig': {
+        'functionCallingConfig': switch (toolChoice) {
+          ToolChoiceAuto() => {'mode': 'AUTO'},
+          ToolChoiceNone() => {'mode': 'NONE'},
+          ToolChoiceRequired() => {'mode': 'ANY'},
+          ToolChoiceNamed(:final name) => {
+            'mode': 'ANY',
+            'allowedFunctionNames': [name],
+          },
+        },
+      },
+    };
+    if (systemPrompts.isNotEmpty) {
+      payload['systemInstruction'] = {
+        'parts': [
+          {'text': systemPrompts.join('\n\n')},
+        ],
+      };
+    }
+    return payload;
+  }
+
+  /// Gemini wants each round's calls in one `model` content and all of their
+  /// results in the next `user` content, every call's signature back on the
+  /// part it came on, and each result named after its function.
+  List<Map<String, dynamic>> _buildToolContents(List<ChatMessage> messages) {
+    final contents = <Map<String, dynamic>>[];
+    final callNames = <String, String>{};
+    final pendingResults = <Map<String, dynamic>>[];
+
+    void flushResults() {
+      if (pendingResults.isEmpty) return;
+      contents.add({
+        'role': 'user',
+        'parts': List<Map<String, dynamic>>.from(pendingResults),
+      });
+      pendingResults.clear();
+    }
+
+    for (final message in messages) {
+      if (message.role == MessageRole.system) continue;
+      if (message.role == MessageRole.tool) {
+        final id = message.toolCallId;
+        final name = id == null ? null : callNames[id];
+        if (id == null || name == null) {
+          throw const MalformedProviderResponseFailure(
+            'A tool result does not answer an earlier tool call.',
+          );
+        }
+        pendingResults.add({
+          'functionResponse': {
+            if (!id.startsWith(_localCallIdPrefix)) 'id': id,
+            'name': name,
+            'response': {
+              message.toolResultIsError ? 'error' : 'result': message.content,
+            },
+          },
+        });
+        continue;
+      }
+      flushResults();
+      if (message.role == MessageRole.assistant) {
+        final parts = <Map<String, dynamic>>[
+          if (message.content.isNotEmpty) {'text': message.content},
+          for (final call in message.toolCalls)
+            {
+              'functionCall': {
+                if (!call.id.startsWith(_localCallIdPrefix)) 'id': call.id,
+                'name': call.name,
+                'args': call.arguments,
+              },
+              if (call.signature != null) 'thoughtSignature': call.signature,
+            },
+        ];
+        for (final call in message.toolCalls) {
+          callNames[call.id] = call.name;
+        }
+        if (parts.isNotEmpty) contents.add({'role': 'model', 'parts': parts});
+      } else {
+        contents.add({
+          'role': 'user',
+          'parts': [
+            {'text': message.content},
+          ],
+        });
+      }
+    }
+    flushResults();
+    if (contents.isEmpty) {
+      contents.add({
+        'role': 'user',
+        'parts': [
+          {'text': ''},
+        ],
+      });
+    }
+    return contents;
+  }
+
+  /// Gemini's stop reasons in the names the shared code checks for a
+  /// truncated answer; the rest lower-cased.
+  static String? _stopReason(dynamic finishReason) {
+    if (finishReason is! String || finishReason.isEmpty) return null;
+    if (finishReason == 'MAX_TOKENS') return 'max_tokens';
+    return finishReason.toLowerCase();
+  }
+
+  static Map<dynamic, dynamic>? _firstCandidate(Map<dynamic, dynamic> data) {
+    final candidates = data['candidates'];
+    if (candidates is List && candidates.isNotEmpty) {
+      final first = candidates.first;
+      if (first is Map) return first;
+      throw const MalformedProviderResponseFailure(
+        'Gemini returned a malformed candidate.',
+      );
+    }
+    final feedback = data['promptFeedback'];
+    if (feedback is Map && feedback['blockReason'] is String) {
+      throw MalformedProviderResponseFailure(
+        'Gemini blocked the request: ${feedback['blockReason']}.',
+      );
+    }
+    return null;
+  }
+
+  static void _rejectMalformedCall(dynamic finishReason) {
+    if (finishReason == 'MALFORMED_FUNCTION_CALL' ||
+        finishReason == 'UNEXPECTED_TOOL_CALL') {
+      throw MalformedToolArgumentsFailure(
+        'Gemini stopped with $finishReason instead of a usable tool call.',
+      );
+    }
+  }
+
+  static ToolCall _toolCallFrom(Map<dynamic, dynamic> part) {
+    final call = part['functionCall'];
+    if (call is! Map || call['name'] is! String) {
+      throw const MalformedProviderResponseFailure(
+        'Gemini returned a malformed function call.',
+      );
+    }
+    final args = call['args'] ?? const <String, dynamic>{};
+    if (args is! Map) {
+      throw const MalformedToolArgumentsFailure(
+        'Gemini function call arguments must be an object.',
+      );
+    }
+    final id = call['id'];
+    final signature = part['thoughtSignature'];
+    return ToolCall(
+      id: id is String && id.isNotEmpty ? id : _localCallId(),
+      name: call['name'] as String,
+      arguments: Map<String, dynamic>.from(args),
+      signature: signature is String && signature.isNotEmpty ? signature : null,
+    );
+  }
+
+  @override
+  ToolTurn parseToolTurn(dynamic data) {
+    if (data is! Map) {
+      throw const MalformedProviderResponseFailure(
+        'Gemini tool response is not an object.',
+      );
+    }
+    final candidate = _firstCandidate(data);
+    if (candidate == null) {
+      throw const MalformedProviderResponseFailure(
+        'Gemini tool response is missing candidates.',
+      );
+    }
+    _rejectMalformedCall(candidate['finishReason']);
+    final text = StringBuffer();
+    final thinking = StringBuffer();
+    final calls = <ToolCall>[];
+    final content = candidate['content'];
+    final parts = content is Map ? content['parts'] : null;
+    for (final part in (parts is List ? parts : const [])) {
+      if (part is! Map) continue;
+      if (part['functionCall'] != null) {
+        calls.add(_toolCallFrom(part));
+      } else if (part['text'] is String) {
+        (part['thought'] == true ? thinking : text).write(part['text']);
+      }
+    }
+    final usage = data['usageMetadata'];
+    return ToolTurn(
+      text: text.toString(),
+      toolCalls: calls,
+      thinking: thinking.toString(),
+      stopReason: _stopReason(candidate['finishReason']),
+      inputTokens: usage is Map && usage['promptTokenCount'] is num
+          ? (usage['promptTokenCount'] as num).toInt()
+          : null,
+      outputTokens: usage is Map && usage['candidatesTokenCount'] is num
+          ? (usage['candidatesTokenCount'] as num).toInt()
+          : null,
+    );
+  }
+
+  /// Each streamed event is a whole response holding the parts written
+  /// since the last one. A function call always arrives complete in one
+  /// part, with its signature beside it.
+  @override
+  Future<void> readToolStreamEvent(
+    Map<dynamic, dynamic> event,
+    ToolStreamTurn turn,
+    ToolStreamSink sink,
+  ) async {
+    final usage = event['usageMetadata'];
+    if (usage is Map) {
+      turn.sawPayload = true;
+      if (usage['promptTokenCount'] is num) {
+        turn.inputTokens = (usage['promptTokenCount'] as num).toInt();
+      }
+      if (usage['candidatesTokenCount'] is num) {
+        turn.outputTokens = (usage['candidatesTokenCount'] as num).toInt();
+      }
+    }
+    final candidate = _firstCandidate(event);
+    if (candidate == null) return;
+    turn.sawPayload = true;
+    _rejectMalformedCall(candidate['finishReason']);
+    final content = candidate['content'];
+    final parts = content is Map ? content['parts'] : null;
+    for (final part in (parts is List ? parts : const [])) {
+      if (part is! Map) continue;
+      if (part['functionCall'] != null) {
+        final call = _toolCallFrom(part);
+        var index = 0;
+        while (turn.callAt(index) != null) {
+          index++;
+        }
+        final streamed = turn.call(index)
+          ..id = call.id
+          ..name = call.name
+          ..signature = call.signature;
+        streamed.arguments.write(jsonEncode(call.arguments));
+        await sink.toolCallStarted();
+      } else if (part['text'] is String) {
+        final value = part['text'] as String;
+        if (part['thought'] == true) {
+          await sink.thinking(value);
+        } else {
+          await sink.text(value);
+        }
+      }
+    }
+    final stopReason = _stopReason(candidate['finishReason']);
+    if (stopReason != null) turn.stopReason = stopReason;
+  }
 
   @override
   Future<String> generateText(

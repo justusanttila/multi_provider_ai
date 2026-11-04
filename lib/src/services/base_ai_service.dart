@@ -228,6 +228,10 @@ abstract class BaseStreamingAiService extends AiService
   /// Get the chat completions endpoint
   String getChatEndpoint(String model) => '/chat/completions';
 
+  /// Where a streamed tool turn is requested. Most providers stream from the
+  /// chat endpoint; one that streams elsewhere overrides this.
+  String getToolStreamEndpoint(String model) => getChatEndpoint(model);
+
   /// Get the models endpoint
   String get modelsEndpoint => '/models';
 
@@ -450,7 +454,7 @@ abstract class BaseStreamingAiService extends AiService
     };
     final response = await retryWithBackoff(
       () => dio.post(
-        getChatEndpoint(model),
+        getToolStreamEndpoint(model),
         data: buildToolRequestPayload(
           messages: messages,
           model: model,
@@ -625,6 +629,7 @@ abstract class BaseStreamingAiService extends AiService
             id: id,
             name: name,
             arguments: Map<String, dynamic>.from(arguments),
+            signature: call.signature,
           ),
         );
       } on ToolFailure {
@@ -1204,6 +1209,10 @@ class StreamedToolCall {
 
   String? id;
   String? name;
+
+  /// The provider's opaque token for the call, if it sends one
+  /// ([ToolCall.signature]).
+  String? signature;
 
   /// The arguments' JSON text so far.
   final StringBuffer arguments = StringBuffer();

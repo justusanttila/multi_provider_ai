@@ -4,6 +4,14 @@ All notable changes to this package will be documented in this file.
 
 ## Unreleased
 
+- Gemini and Bedrock call tools. Gemini uses native function calling,
+  streamed from `streamGenerateContent`, and returns each call's thought
+  signature (`ToolCall.signature`, new and optional) on the part it came
+  on, as Gemini 3 requires inside a tool loop. Bedrock uses Converse
+  `toolConfig` with whole turns (its stream is AWS's binary event stream)
+  and no forced tool choice, which only some of its models accept.
+- Bedrock sends the system prompt as Converse's `system` field instead of a
+  `system` message, which Converse refuses.
 - Tool turns stream over the relay: a host whose local provider can stream
   them announces `streamingToolCalls` and answers a `toolTurnStream` request
   with text and thinking chunks, a `toolCall` event when a call begins, and
