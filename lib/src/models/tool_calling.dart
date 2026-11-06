@@ -94,6 +94,7 @@ class ToolCall {
     required String id,
     required String name,
     required Map<String, dynamic> arguments,
+    this.signature,
   }) : id = _nonEmpty(id, 'Tool call ID'),
        name = _nonEmpty(name, 'Tool call name'),
        arguments = _immutableObject(arguments, 'Tool call arguments');
@@ -102,10 +103,16 @@ class ToolCall {
   final String name;
   final Map<String, dynamic> arguments;
 
+  /// An opaque token the provider attached to the call, which has to go back
+  /// with it, unchanged, while the tool loop runs. Gemini's thought
+  /// signatures travel this way; other providers leave it null.
+  final String? signature;
+
   Map<String, dynamic> toJson() => {
     'id': id,
     'name': name,
     'arguments': _mutableObject(arguments),
+    if (signature != null) 'signature': signature,
   };
 
   factory ToolCall.fromJson(Map<String, dynamic> json) {
@@ -114,12 +121,16 @@ class ToolCall {
       throw ToolFormatException('Tool call arguments must be an object.');
     final id = json['id'];
     final name = json['name'];
+    final signature = json['signature'];
     if (id is! String || name is! String)
       throw ToolFormatException('Tool call ID and name must be strings.');
+    if (signature != null && signature is! String)
+      throw ToolFormatException('Tool call signature must be a string.');
     return ToolCall(
       id: id,
       name: name,
       arguments: Map<String, dynamic>.from(arguments),
+      signature: signature as String?,
     );
   }
 
@@ -128,10 +139,11 @@ class ToolCall {
       other is ToolCall &&
       id == other.id &&
       name == other.name &&
+      signature == other.signature &&
       _jsonEquals(arguments, other.arguments);
 
   @override
-  int get hashCode => Object.hash(id, name, _jsonHash(arguments));
+  int get hashCode => Object.hash(id, name, signature, _jsonHash(arguments));
 }
 
 /// A result returned to the model for one [ToolCall].
