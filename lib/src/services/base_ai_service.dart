@@ -356,6 +356,7 @@ abstract class BaseStreamingAiService extends AiService
       outputTokens: usage is Map
           ? _usageToken(usage, const ['completion_tokens', 'output_tokens'])
           : null,
+      cacheReadInputTokens: usage is Map ? _cachedPromptTokens(usage) : null,
     );
   }
 
@@ -652,6 +653,8 @@ abstract class BaseStreamingAiService extends AiService
       stopReason: stopReason,
       inputTokens: turn.inputTokens,
       outputTokens: outputTokens,
+      cacheReadInputTokens: turn.cacheReadInputTokens,
+      cacheCreationInputTokens: turn.cacheCreationInputTokens,
     );
   }
 
@@ -673,6 +676,8 @@ abstract class BaseStreamingAiService extends AiService
       turn.outputTokens =
           _usageToken(usage, const ['completion_tokens', 'output_tokens']) ??
           turn.outputTokens;
+      turn.cacheReadInputTokens =
+          _cachedPromptTokens(usage) ?? turn.cacheReadInputTokens;
     }
     final choices = event['choices'];
     if (choices is! List || choices.isEmpty || choices.first is! Map) {
@@ -1185,6 +1190,8 @@ class ToolStreamTurn {
   String? stopReason;
   int? inputTokens;
   int? outputTokens;
+  int? cacheReadInputTokens;
+  int? cacheCreationInputTokens;
 
   /// Set once an event of this backend's format has arrived, so a stream of
   /// nothing recognisable fails instead of reading as an empty answer.
@@ -1234,6 +1241,16 @@ class ToolStreamSink {
 
   /// Announces that a tool call has begun; only the first call counts.
   final Future<void> Function() toolCallStarted;
+}
+
+/// Prompt tokens an OpenAI-compatible provider served from its automatic
+/// prefix cache (`usage.prompt_tokens_details.cached_tokens`).
+int? _cachedPromptTokens(Map<dynamic, dynamic> usage) {
+  final details = usage['prompt_tokens_details'];
+  if (details is Map && details['cached_tokens'] is num) {
+    return (details['cached_tokens'] as num).toInt();
+  }
+  return null;
 }
 
 int? _usageToken(Map<dynamic, dynamic> usage, List<String> keys) {

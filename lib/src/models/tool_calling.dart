@@ -211,6 +211,8 @@ class ToolTurn {
     this.stopReason,
     this.inputTokens,
     this.outputTokens,
+    this.cacheReadInputTokens,
+    this.cacheCreationInputTokens,
   }) : text = text,
        toolCalls = List.unmodifiable(List<ToolCall>.from(toolCalls));
 
@@ -223,6 +225,13 @@ class ToolTurn {
   final int? inputTokens;
   final int? outputTokens;
 
+  /// Input tokens the provider served from its prompt cache, when it says.
+  final int? cacheReadInputTokens;
+
+  /// Input tokens the provider wrote to its prompt cache, when it says.
+  /// Only providers with explicit caching (Anthropic) report this.
+  final int? cacheCreationInputTokens;
+
   bool get requiresToolResults => toolCalls.isNotEmpty;
 
   Map<String, dynamic> toJson() => {
@@ -232,6 +241,10 @@ class ToolTurn {
     if (stopReason != null) 'stopReason': stopReason,
     if (inputTokens != null) 'inputTokens': inputTokens,
     if (outputTokens != null) 'outputTokens': outputTokens,
+    if (cacheReadInputTokens != null)
+      'cacheReadInputTokens': cacheReadInputTokens,
+    if (cacheCreationInputTokens != null)
+      'cacheCreationInputTokens': cacheCreationInputTokens,
   };
 
   factory ToolTurn.fromJson(Map<String, dynamic> json) {
@@ -241,7 +254,11 @@ class ToolTurn {
         (json['thinking'] != null && json['thinking'] is! String) ||
         (json['stopReason'] != null && json['stopReason'] is! String) ||
         (json['inputTokens'] != null && json['inputTokens'] is! num) ||
-        (json['outputTokens'] != null && json['outputTokens'] is! num))
+        (json['outputTokens'] != null && json['outputTokens'] is! num) ||
+        (json['cacheReadInputTokens'] != null &&
+            json['cacheReadInputTokens'] is! num) ||
+        (json['cacheCreationInputTokens'] != null &&
+            json['cacheCreationInputTokens'] is! num))
       throw ToolFormatException('Malformed tool turn.');
     return ToolTurn(
       text: json['text'] as String? ?? '',
@@ -254,6 +271,9 @@ class ToolTurn {
       stopReason: json['stopReason'] as String?,
       inputTokens: (json['inputTokens'] as num?)?.toInt(),
       outputTokens: (json['outputTokens'] as num?)?.toInt(),
+      cacheReadInputTokens: (json['cacheReadInputTokens'] as num?)?.toInt(),
+      cacheCreationInputTokens: (json['cacheCreationInputTokens'] as num?)
+          ?.toInt(),
     );
   }
 
@@ -264,6 +284,8 @@ class ToolTurn {
       stopReason == other.stopReason &&
       inputTokens == other.inputTokens &&
       outputTokens == other.outputTokens &&
+      cacheReadInputTokens == other.cacheReadInputTokens &&
+      cacheCreationInputTokens == other.cacheCreationInputTokens &&
       _jsonEquals(toolCalls, other.toolCalls);
 
   @override
@@ -272,6 +294,8 @@ class ToolTurn {
     stopReason,
     inputTokens,
     outputTokens,
+    cacheReadInputTokens,
+    cacheCreationInputTokens,
     Object.hashAll(toolCalls),
   );
 }

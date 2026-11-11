@@ -9,8 +9,18 @@ import '../tool_capabilities.dart';
 import '../tool_failures.dart';
 
 class AnthropicService extends BaseStreamingAiService {
-  AnthropicService({String? baseUrl, required String apiKey})
-    : super(
+  /// When true, requests ask Anthropic to cache the prompt prefix
+  /// (automatic caching: a top-level `cache_control`). Worth it when the
+  /// same prefix is sent again within a few minutes, as in a long
+  /// conversation; a one-off request pays the cache-write premium for
+  /// nothing, so it is off by default.
+  final bool promptCaching;
+
+  AnthropicService({
+    String? baseUrl,
+    required String apiKey,
+    this.promptCaching = false,
+  }) : super(
         Dio(
           BaseOptions(
             baseUrl:
@@ -62,6 +72,7 @@ class AnthropicService extends BaseStreamingAiService {
     if (systemPrompts.isNotEmpty) {
       payload['system'] = systemPrompts.join('\n\n');
     }
+    _addCacheControl(payload);
 
     return payload;
   }
@@ -102,8 +113,16 @@ class AnthropicService extends BaseStreamingAiService {
     ];
     final choice = buildAnthropicToolChoice(toolChoice, model: model);
     if (choice != null) payload['tool_choice'] = choice;
+    _addCacheControl(payload);
     return payload;
   }
+
+  void _addCacheControl(Map<String, dynamic> payload) {
+    if (promptCaching) payload['cache_control'] = {'type': 'ephemeral'};
+  }
+
+  static int? _usageInt(Object? usage, String key) =>
+      usage is Map && usage[key] is num ? (usage[key] as num).toInt() : null;
 
   List<Map<String, dynamic>> _buildToolMessages(List<ChatMessage> messages) {
     final result = <Map<String, dynamic>>[];
@@ -208,6 +227,8 @@ class AnthropicService extends BaseStreamingAiService {
       outputTokens: usage is Map && usage['output_tokens'] is num
           ? (usage['output_tokens'] as num).toInt()
           : null,
+      cacheReadInputTokens: _usageInt(usage, 'cache_read_input_tokens'),
+      cacheCreationInputTokens: _usageInt(usage, 'cache_creation_input_tokens'),
     );
   }
 
@@ -228,6 +249,11 @@ class AnthropicService extends BaseStreamingAiService {
         if (usage is Map && usage['input_tokens'] is num) {
           turn.inputTokens = (usage['input_tokens'] as num).toInt();
         }
+        turn.cacheReadInputTokens = _usageInt(usage, 'cache_read_input_tokens');
+        turn.cacheCreationInputTokens = _usageInt(
+          usage,
+          'cache_creation_input_tokens',
+        );
       case 'content_block_start':
         final index = event['index'];
         final block = event['content_block'];
