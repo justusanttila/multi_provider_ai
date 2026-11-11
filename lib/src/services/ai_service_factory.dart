@@ -67,6 +67,7 @@ class AiServiceFactory {
     String? openRouterSiteUrl,
     String azureApiVersion = '2024-02-15-preview',
     ThinkingTokenConfig? thinkingConfig,
+    bool promptCaching = false,
   }) {
     final config = BackendConfig.forBackend(backend);
     final raw = _rawService(
@@ -78,6 +79,7 @@ class AiServiceFactory {
       openRouterAppName: openRouterAppName,
       openRouterSiteUrl: openRouterSiteUrl,
       azureApiVersion: azureApiVersion,
+      promptCaching: promptCaching,
     );
     return _configured(raw, thinkingConfig);
   }
@@ -91,6 +93,7 @@ class AiServiceFactory {
     String? openRouterAppName,
     String? openRouterSiteUrl,
     required String azureApiVersion,
+    bool promptCaching = false,
   }) {
     switch (backend) {
       case ApiBackend.openai:
@@ -115,6 +118,7 @@ class AiServiceFactory {
         return AnthropicService(
           apiKey: apiKey ?? '',
           baseUrl: baseUrl ?? config.baseUrl,
+          promptCaching: promptCaching,
         );
       case ApiBackend.google:
         return GoogleService(

@@ -4,6 +4,16 @@ All notable changes to this package will be documented in this file.
 
 ## Unreleased
 
+- Prompt caching. `AiServiceFactory.createService(promptCaching: true)`
+  (or `AnthropicService(promptCaching: true)`) adds Anthropic's automatic
+  top-level `cache_control`, so a conversation that grows turn by turn reads
+  its earlier turns from the cache. Off by default: a one-off request would
+  only pay the cache-write premium. Other providers cache matching prefixes
+  on their own.
+- `ToolTurn.cacheReadInputTokens` and `cacheCreationInputTokens` report
+  cache use: Anthropic's `cache_read_input_tokens` /
+  `cache_creation_input_tokens`, and OpenAI-compatible
+  `prompt_tokens_details.cached_tokens`.
 - Gemini and Bedrock call tools. Gemini uses native function calling,
   streamed from `streamGenerateContent`, and returns each call's thought
   signature (`ToolCall.signature`, new and optional) on the part it came
