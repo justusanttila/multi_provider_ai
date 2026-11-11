@@ -100,6 +100,8 @@ class AnthropicService extends BaseStreamingAiService {
           'input_schema': tool.inputSchema,
         },
     ];
+    final choice = buildAnthropicToolChoice(toolChoice, model: model);
+    if (choice != null) payload['tool_choice'] = choice;
     return payload;
   }
 
@@ -310,4 +312,46 @@ class AnthropicService extends BaseStreamingAiService {
 
   @override
   String getChatEndpoint(String model) => '/messages';
+}
+
+/// Anthropic's `tool_choice`: `any` forces some tool and `tool` forces the
+/// named one. Auto is the API default, so it is left out of the request.
+///
+/// Models that reject forced choice with a 400 (see
+/// [anthropicModelRejectsForcedToolChoice]) are sent auto instead, so the
+/// caller's prompt has to ask for the tool and the turn may come back as
+/// text.
+Map<String, dynamic>? buildAnthropicToolChoice(
+  ToolChoice choice, {
+  String model = '',
+}) {
+  final forced = choice is ToolChoiceRequired || choice is ToolChoiceNamed;
+  if (forced && anthropicModelRejectsForcedToolChoice(model)) return null;
+  return switch (choice) {
+    ToolChoiceAuto() => null,
+    ToolChoiceNone() => {'type': 'none'},
+    ToolChoiceRequired() => {'type': 'any'},
+    ToolChoiceNamed(:final name) => {'type': 'tool', 'name': name},
+  };
+}
+
+final RegExp _claudeModelVersion = RegExp(
+  r'claude-(opus|sonnet|haiku|fable|mythos)-(\d+)(?:-(\d{1,2}))?(?!\d)',
+);
+
+/// Whether [model] answers a forced `tool_choice` (`any` or `tool`) with a
+/// 400. That holds for Claude Fable and Mythos from 5.1, and Claude Opus and
+/// Sonnet from 5.5; earlier models and Haiku accept it.
+bool anthropicModelRejectsForcedToolChoice(String model) {
+  final match = _claudeModelVersion.firstMatch(model.toLowerCase());
+  if (match == null) return false;
+  final family = match.group(1)!;
+  final major = int.parse(match.group(2)!);
+  final minor = int.tryParse(match.group(3) ?? '') ?? 0;
+  final version = major * 100 + minor;
+  return switch (family) {
+    'fable' || 'mythos' => version >= 501,
+    'opus' || 'sonnet' => version >= 505,
+    _ => false,
+  };
 }

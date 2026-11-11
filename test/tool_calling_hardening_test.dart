@@ -632,6 +632,70 @@ void main() {
     },
   );
 
+  test('Anthropic forces the named tool and leaves auto as the default', () {
+    final service = AnthropicService(apiKey: 'test');
+    expect(service.toolCapabilities.forcedToolChoice, isTrue);
+    Map<String, dynamic> payloadFor(ToolChoice choice) =>
+        service.buildToolRequestPayload(
+          model: 'claude-opus-4-8',
+          tools: [definition()],
+          toolChoice: choice,
+          messages: [ChatMessage(content: 'Hi', role: MessageRole.user)],
+        );
+    expect(payloadFor(const ToolChoice.named('weather'))['tool_choice'], {
+      'type': 'tool',
+      'name': 'weather',
+    });
+    expect(payloadFor(const ToolChoice.required())['tool_choice'], {
+      'type': 'any',
+    });
+    expect(payloadFor(const ToolChoice.none())['tool_choice'], {
+      'type': 'none',
+    });
+    expect(
+      payloadFor(const ToolChoice.auto()).containsKey('tool_choice'),
+      isFalse,
+    );
+  });
+
+  test('Anthropic sends auto to models that reject forced choice', () {
+    final service = AnthropicService(apiKey: 'test');
+    for (final model in [
+      'claude-opus-5-5',
+      'claude-sonnet-5-5',
+      'claude-fable-5-1',
+      'claude-fable-5-2',
+      'claude-mythos-5-2',
+    ]) {
+      final payload = service.buildToolRequestPayload(
+        model: model,
+        tools: [definition()],
+        toolChoice: const ToolChoice.named('weather'),
+        messages: [ChatMessage(content: 'Hi', role: MessageRole.user)],
+      );
+      expect(payload.containsKey('tool_choice'), isFalse, reason: model);
+      expect(buildAnthropicToolChoice(const ToolChoice.none(), model: model), {
+        'type': 'none',
+      }, reason: model);
+    }
+    for (final model in [
+      'claude-opus-5',
+      'claude-opus-4-8',
+      'claude-sonnet-5',
+      'claude-sonnet-4-6',
+      'claude-haiku-5-5',
+      'claude-fable-5',
+      'claude-3-5-sonnet-20241022',
+      'claude-opus-4-5-20251101',
+    ]) {
+      expect(
+        anthropicModelRejectsForcedToolChoice(model),
+        isFalse,
+        reason: model,
+      );
+    }
+  });
+
   test('Anthropic codec preserves native tool-use and tool-result blocks', () {
     final service = AnthropicService(apiKey: 'test');
     final payload = service.buildToolRequestPayload(
