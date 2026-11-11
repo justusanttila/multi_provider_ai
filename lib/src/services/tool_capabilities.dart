@@ -36,6 +36,7 @@ class ToolCapabilities {
     nonStreamingToolCalls: true,
     streamingToolCalls: true,
     parallelToolCalls: true,
+    forcedToolChoice: true,
     toolResultContinuation: true,
   );
 

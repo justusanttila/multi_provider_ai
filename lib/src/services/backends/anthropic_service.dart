@@ -100,6 +100,8 @@ class AnthropicService extends BaseStreamingAiService {
           'input_schema': tool.inputSchema,
         },
     ];
+    final choice = buildAnthropicToolChoice(toolChoice);
+    if (choice != null) payload['tool_choice'] = choice;
     return payload;
   }
 
@@ -311,3 +313,13 @@ class AnthropicService extends BaseStreamingAiService {
   @override
   String getChatEndpoint(String model) => '/messages';
 }
+
+/// Anthropic's `tool_choice`: `any` forces some tool and `tool` forces the
+/// named one. Auto is the API default, so it is left out of the request.
+Map<String, dynamic>? buildAnthropicToolChoice(ToolChoice choice) =>
+    switch (choice) {
+      ToolChoiceAuto() => null,
+      ToolChoiceNone() => {'type': 'none'},
+      ToolChoiceRequired() => {'type': 'any'},
+      ToolChoiceNamed(:final name) => {'type': 'tool', 'name': name},
+    };

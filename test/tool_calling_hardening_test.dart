@@ -632,6 +632,32 @@ void main() {
     },
   );
 
+  test('Anthropic forces the named tool and leaves auto as the default', () {
+    final service = AnthropicService(apiKey: 'test');
+    expect(service.toolCapabilities.forcedToolChoice, isTrue);
+    Map<String, dynamic> payloadFor(ToolChoice choice) =>
+        service.buildToolRequestPayload(
+          model: 'claude-test',
+          tools: [definition()],
+          toolChoice: choice,
+          messages: [ChatMessage(content: 'Hi', role: MessageRole.user)],
+        );
+    expect(payloadFor(const ToolChoice.named('weather'))['tool_choice'], {
+      'type': 'tool',
+      'name': 'weather',
+    });
+    expect(payloadFor(const ToolChoice.required())['tool_choice'], {
+      'type': 'any',
+    });
+    expect(payloadFor(const ToolChoice.none())['tool_choice'], {
+      'type': 'none',
+    });
+    expect(
+      payloadFor(const ToolChoice.auto()).containsKey('tool_choice'),
+      isFalse,
+    );
+  });
+
   test('Anthropic codec preserves native tool-use and tool-result blocks', () {
     final service = AnthropicService(apiKey: 'test');
     final payload = service.buildToolRequestPayload(

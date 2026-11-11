@@ -165,7 +165,7 @@ application, then continue with its confirmed `ToolResult` through
 | Capability | Verified adapters |
 |---|---|
 | Non-streaming calls, parallel calls, named/required selection, continuation | OpenAI-compatible adapters |
-| Non-streaming calls, parallel calls, continuation | Anthropic |
+| Non-streaming calls, parallel calls, named/required selection, continuation | Anthropic |
 | Streaming tool-call deltas | Not yet supported |
 | Gemini, Bedrock, Replicate native tool protocols | Not advertised |
 
