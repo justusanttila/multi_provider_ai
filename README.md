@@ -31,14 +31,16 @@ A Flutter package that exposes a single API over many LLM providers, with:
 
 ## Install
 
-From pub.dev:
+The package is not on pub.dev. Depend on it from git:
 
 ```yaml
 dependencies:
-  multi_provider_ai: ^0.1.0
+  multi_provider_ai:
+    git:
+      url: https://github.com/justusanttila/multi_provider_ai.git
 ```
 
-From local path (monorepo/dev):
+or by path, beside the app:
 
 ```yaml
 dependencies:
