@@ -438,6 +438,7 @@ abstract class BaseStreamingAiService extends AiService
     required FutureOr<void> Function(String text) onText,
     FutureOr<void> Function(String text)? onThinking,
     FutureOr<void> Function()? onToolCallStarted,
+    FutureOr<void> Function(int characters)? onToolArguments,
     CancelToken? cancelToken,
     ToolChoice toolChoice = const ToolChoice.auto(),
     double temperature = 0.6,
@@ -476,6 +477,7 @@ abstract class BaseStreamingAiService extends AiService
     final text = StringBuffer();
     final turn = ToolStreamTurn._();
     var announcedToolCall = false;
+    var reportedArguments = 0;
     // Kept as well as shown: a backend that needs its reasoning back while
     // the tool loop runs reads it from the turn.
     final reasoning = StringBuffer();
@@ -533,6 +535,13 @@ abstract class BaseStreamingAiService extends AiService
       final decoded = repairJson(raw);
       if (decoded is! Map) continue;
       await readToolStreamEvent(decoded, turn, sink);
+      if (onToolArguments != null) {
+        final characters = turn.argumentCharacters;
+        if (characters != reportedArguments) {
+          reportedArguments = characters;
+          await onToolArguments(characters);
+        }
+      }
       if (turn.ended) break;
     }
     await for (final pending in _flushAutoDetectProbe(text)) {
@@ -1227,6 +1236,10 @@ class ToolStreamTurn {
 
   /// The tool call at [index], if one has started there.
   StreamedToolCall? callAt(int index) => _calls[index];
+
+  /// Characters of tool arguments received so far, over all calls.
+  int get argumentCharacters =>
+      _calls.values.fold(0, (sum, call) => sum + call.arguments.length);
 }
 
 /// One tool call as its pieces arrive.

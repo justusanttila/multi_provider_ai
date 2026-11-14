@@ -291,6 +291,7 @@ void main() {
       final service = AnthropicService(apiKey: 'k')
         ..dio.httpClientAdapter = adapter;
       final thinking = <String>[];
+      final argumentProgress = <int>[];
       final turn = await service.generateToolTurnStreamWithOptions(
         MessagesContext([
           ChatMessage(content: 'Weather in Helsinki?', role: 'user'),
@@ -299,7 +300,10 @@ void main() {
         tools: _tools,
         onText: (_) {},
         onThinking: thinking.add,
+        onToolArguments: argumentProgress.add,
       );
+      // '{"city": "Helsinki"}' and '{}' for the call without arguments.
+      expect(argumentProgress.last, 22);
       // Hidden thinking still says that it started.
       expect(thinking, isNotEmpty);
       expect(turn.thinkingBlocks, [

@@ -109,6 +109,7 @@ class _StoppedStreamService extends BaseStreamingAiService {
     required FutureOr<void> Function(String text) onText,
     FutureOr<void> Function(String text)? onThinking,
     FutureOr<void> Function()? onToolCallStarted,
+    FutureOr<void> Function(int characters)? onToolArguments,
     CancelToken? cancelToken,
     ToolChoice toolChoice = const ToolChoice.auto(),
     double temperature = 0.6,
