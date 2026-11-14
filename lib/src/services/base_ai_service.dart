@@ -291,7 +291,7 @@ abstract class BaseStreamingAiService extends AiService
       final function = raw['function'] as Map;
       final rawArguments = function['arguments'];
       if (rawArguments is! String ||
-          utf8.encode(rawArguments).length > 64 * 1024)
+          utf8.encode(rawArguments).length > maxToolArgumentBytes)
         throw const MalformedToolArgumentsFailure(
           'Tool arguments must be a bounded JSON string.',
         );
@@ -505,9 +505,10 @@ abstract class BaseStreamingAiService extends AiService
 
     final sink = ToolStreamSink._(
       text: emitText,
-      thinking: (thinking) async {
-        if (thinking.isNotEmpty) await keepThinking(thinking);
-      },
+      // Empty thinking still reaches onThinking: providers that hide their
+      // reasoning (Anthropic's default) send empty thinking blocks, and the
+      // caller can at least show that the model is thinking.
+      thinking: keepThinking,
       toolCallStarted: () async {
         if (announcedToolCall) return;
         announcedToolCall = true;
@@ -613,7 +614,7 @@ abstract class BaseStreamingAiService extends AiService
           context: argumentsContext(name, encodedArguments),
         );
       }
-      if (utf8.encode(encodedArguments).length > 64 * 1024) {
+      if (utf8.encode(encodedArguments).length > maxToolArgumentBytes) {
         throw const MalformedToolArgumentsFailure(
           'Streamed tool arguments exceed the allowed size.',
         );
@@ -650,6 +651,7 @@ abstract class BaseStreamingAiService extends AiService
       text: _stripSpecialEndTokens(text.toString()),
       toolCalls: completeCalls,
       thinking: reasoning.toString(),
+      thinkingBlocks: turn.thinkingBlocks,
       stopReason: stopReason,
       inputTokens: turn.inputTokens,
       outputTokens: outputTokens,
@@ -1202,6 +1204,23 @@ class ToolStreamTurn {
 
   final Map<int, StreamedToolCall> _calls = {};
 
+  final Map<int, Map<String, dynamic>> _thinkingBlocks = {};
+
+  /// Starts the provider reasoning block at [index] from its opening
+  /// [block] ([ToolTurn.thinkingBlocks]).
+  void startThinkingBlock(int index, Map<dynamic, dynamic> block) =>
+      _thinkingBlocks[index] = Map<String, dynamic>.from(block);
+
+  /// The reasoning block at [index], if one has started there; deltas are
+  /// added to it in place.
+  Map<String, dynamic>? thinkingBlockAt(int index) => _thinkingBlocks[index];
+
+  /// The reasoning blocks in response order.
+  List<Map<String, dynamic>> get thinkingBlocks {
+    final keys = _thinkingBlocks.keys.toList()..sort();
+    return [for (final key in keys) _thinkingBlocks[key]!];
+  }
+
   /// The tool call at [index] in the response, started on first use.
   StreamedToolCall call(int index) =>
       _calls.putIfAbsent(index, StreamedToolCall._);
@@ -1242,6 +1261,11 @@ class ToolStreamSink {
   /// Announces that a tool call has begun; only the first call counts.
   final Future<void> Function() toolCallStarted;
 }
+
+/// The largest tool-call arguments a response may carry. Translation tools
+/// return whole chapters, so this is far above any one tool call a chat
+/// would make, while still bounding what a broken stream can pile up.
+const int maxToolArgumentBytes = 2 * 1024 * 1024;
 
 /// Prompt tokens an OpenAI-compatible provider served from its automatic
 /// prefix cache (`usage.prompt_tokens_details.cached_tokens`).

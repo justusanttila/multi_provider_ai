@@ -155,7 +155,12 @@ class AnthropicService extends BaseStreamingAiService {
       }
       flushToolResults();
       if (message.role == MessageRole.assistant) {
-        final blocks = <Map<String, dynamic>>[];
+        // Thinking blocks go back first and unchanged; Claude checks their
+        // signatures and drops or rejects a tool turn that lost them.
+        final blocks = <Map<String, dynamic>>[
+          for (final block in message.thinkingBlocks)
+            Map<String, dynamic>.from(block),
+        ];
         if (message.content.isNotEmpty)
           blocks.add({'type': 'text', 'text': message.content});
         for (final call in message.toolCalls) {
@@ -184,6 +189,8 @@ class AnthropicService extends BaseStreamingAiService {
       );
     }
     final text = StringBuffer();
+    final thinking = StringBuffer();
+    final thinkingBlocks = <Map<String, dynamic>>[];
     final calls = <ToolCall>[];
     for (final block in data['content'] as List) {
       if (block is! Map || block['type'] is! String) {
@@ -197,6 +204,12 @@ class AnthropicService extends BaseStreamingAiService {
             'Anthropic text block is malformed.',
           );
         text.write(block['text'] as String);
+      } else if (block['type'] == 'thinking' ||
+          block['type'] == 'redacted_thinking') {
+        thinkingBlocks.add(Map<String, dynamic>.from(block));
+        if (block['thinking'] is String) {
+          thinking.write(block['thinking'] as String);
+        }
       } else if (block['type'] == 'tool_use') {
         if (block['id'] is! String ||
             block['name'] is! String ||
@@ -218,6 +231,8 @@ class AnthropicService extends BaseStreamingAiService {
     return ToolTurn(
       text: text.toString(),
       toolCalls: calls,
+      thinking: thinking.toString(),
+      thinkingBlocks: thinkingBlocks,
       stopReason: data['stop_reason'] is String
           ? data['stop_reason'] as String
           : null,
@@ -276,6 +291,13 @@ class AnthropicService extends BaseStreamingAiService {
           await sink.toolCallStarted();
         } else if (block['type'] == 'text' && block['text'] is String) {
           await sink.text(block['text'] as String);
+        } else if (block['type'] == 'thinking' ||
+            block['type'] == 'redacted_thinking') {
+          turn.startThinkingBlock(index, block);
+          // Says that thinking began even when its text is hidden.
+          await sink.thinking(
+            block['thinking'] is String ? block['thinking'] as String : '',
+          );
         }
       case 'content_block_delta':
         final index = event['index'];
@@ -292,7 +314,18 @@ class AnthropicService extends BaseStreamingAiService {
             }
           case 'thinking_delta':
             if (delta['thinking'] is String) {
-              await sink.thinking(delta['thinking'] as String);
+              final piece = delta['thinking'] as String;
+              final block = turn.thinkingBlockAt(index);
+              if (block != null) {
+                block['thinking'] = '${block['thinking'] ?? ''}$piece';
+              }
+              await sink.thinking(piece);
+            }
+          case 'signature_delta':
+            final block = turn.thinkingBlockAt(index);
+            if (block != null && delta['signature'] is String) {
+              block['signature'] =
+                  '${block['signature'] ?? ''}${delta['signature']}';
             }
           case 'input_json_delta':
             final call = turn.callAt(index);
