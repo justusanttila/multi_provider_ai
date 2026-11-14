@@ -439,6 +439,7 @@ abstract class BaseStreamingAiService extends AiService
     FutureOr<void> Function(String text)? onThinking,
     FutureOr<void> Function()? onToolCallStarted,
     FutureOr<void> Function(int characters)? onToolArguments,
+    FutureOr<void> Function(ToolArgumentsDelta delta)? onToolArgumentsDelta,
     CancelToken? cancelToken,
     ToolChoice toolChoice = const ToolChoice.auto(),
     double temperature = 0.6,
@@ -535,6 +536,9 @@ abstract class BaseStreamingAiService extends AiService
       final decoded = repairJson(raw);
       if (decoded is! Map) continue;
       await readToolStreamEvent(decoded, turn, sink);
+      if (onToolArgumentsDelta != null) {
+        await turn._reportArgumentDeltas(onToolArgumentsDelta);
+      }
       if (onToolArguments != null) {
         final characters = turn.argumentCharacters;
         if (characters != reportedArguments) {
@@ -1240,6 +1244,27 @@ class ToolStreamTurn {
   /// Characters of tool arguments received so far, over all calls.
   int get argumentCharacters =>
       _calls.values.fold(0, (sum, call) => sum + call.arguments.length);
+
+  /// How much of each call's arguments has been handed out as deltas.
+  final Map<int, int> _reportedArguments = {};
+
+  /// Hands [report] whatever argument text each call gained since the last
+  /// time, in call order.
+  Future<void> _reportArgumentDeltas(
+    FutureOr<void> Function(ToolArgumentsDelta delta) report,
+  ) async {
+    final indexes = _calls.keys.toList()..sort();
+    for (final index in indexes) {
+      final call = _calls[index]!;
+      final reported = _reportedArguments[index] ?? 0;
+      if (call.arguments.length <= reported) continue;
+      final text = call.arguments.toString().substring(reported);
+      _reportedArguments[index] = call.arguments.length;
+      await report(
+        ToolArgumentsDelta(callIndex: index, toolName: call.name, text: text),
+      );
+    }
+  }
 }
 
 /// One tool call as its pieces arrive.

@@ -18,6 +18,10 @@ abstract interface class StreamingToolTurns {
   /// calls come only whole, in the returned turn. [onToolArguments] hears
   /// how many characters of tool arguments have arrived so far, for
   /// progress; a service that cannot tell may never call it.
+  /// [onToolArgumentsDelta] hears the argument text itself as it arrives,
+  /// call by call, for callers that need to tell one argument from another
+  /// (for example to count only the translated text, not a glossary that
+  /// rides along). It is never handed thinking or assistant text.
   Future<ToolTurn> generateToolTurnStreamWithOptions(
     AIContextResult context, {
     required String model,
@@ -26,6 +30,7 @@ abstract interface class StreamingToolTurns {
     FutureOr<void> Function(String text)? onThinking,
     FutureOr<void> Function()? onToolCallStarted,
     FutureOr<void> Function(int characters)? onToolArguments,
+    FutureOr<void> Function(ToolArgumentsDelta delta)? onToolArgumentsDelta,
     CancelToken? cancelToken,
     ToolChoice toolChoice = const ToolChoice.auto(),
     double temperature = 0.6,
@@ -42,4 +47,22 @@ abstract interface class StreamingToolTurns {
     double temperature = 0.6,
     int maxTokens = 4096,
   });
+}
+
+/// A piece of one tool call's argument JSON, as it streams in.
+class ToolArgumentsDelta {
+  const ToolArgumentsDelta({
+    required this.callIndex,
+    required this.text,
+    this.toolName,
+  });
+
+  /// The call's position in the response; pieces of one call share it.
+  final int callIndex;
+
+  /// The tool being called, once the stream has named it.
+  final String? toolName;
+
+  /// The new argument text, following the call's earlier pieces.
+  final String text;
 }

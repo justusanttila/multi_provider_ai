@@ -505,6 +505,7 @@ class _Streaming extends _Local
     FutureOr<void> Function(String text)? onThinking,
     FutureOr<void> Function()? onToolCallStarted,
     FutureOr<void> Function(int characters)? onToolArguments,
+    FutureOr<void> Function(ToolArgumentsDelta delta)? onToolArgumentsDelta,
     CancelToken? cancelToken,
     ToolChoice toolChoice = const ToolChoice.auto(),
     double temperature = 0.6,

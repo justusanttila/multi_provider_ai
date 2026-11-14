@@ -239,6 +239,29 @@ void main() {
       expect(turn.toolCalls.last.arguments, isEmpty);
     });
 
+    test('hands out argument text call by call, without the text', () async {
+      final service = AnthropicService(apiKey: 'k')
+        ..dio.httpClientAdapter = _SseAdapter(stream());
+      final deltas = <ToolArgumentsDelta>[];
+      await service.generateToolTurnStreamWithOptions(
+        MessagesContext([
+          ChatMessage(content: 'Weather in Helsinki?', role: 'user'),
+        ]),
+        model: 'm',
+        tools: _tools,
+        onText: (_) {},
+        onToolArgumentsDelta: deltas.add,
+      );
+      String argumentsOf(String tool) => deltas
+          .where((delta) => delta.toolName == tool)
+          .map((delta) => delta.text)
+          .join();
+      expect(argumentsOf('weather'), '{"city": "Helsinki"}');
+      expect(argumentsOf('now'), '{}');
+      expect(deltas.where((d) => d.toolName == 'weather').length, 2);
+      expect(deltas.map((d) => d.text).join(), isNot(contains('Checking')));
+    });
+
     test('arguments cut by the token limit say so', () async {
       await expectLater(
         _stream(
