@@ -255,6 +255,90 @@ void main() {
       );
     });
 
+    test('keeps thinking blocks and sends them back unchanged', () async {
+      final events = <Object>[
+        {
+          'type': 'message_start',
+          'message': {
+            'usage': {'input_tokens': 12},
+          },
+        },
+        {
+          'type': 'content_block_start',
+          'index': 0,
+          'content_block': {
+            'type': 'thinking',
+            'thinking': '',
+            'signature': '',
+          },
+        },
+        {
+          'type': 'content_block_delta',
+          'index': 0,
+          'delta': {'type': 'signature_delta', 'signature': 'sig-1'},
+        },
+        {'type': 'content_block_stop', 'index': 0},
+        {
+          'type': 'content_block_start',
+          'index': 1,
+          'content_block': {'type': 'redacted_thinking', 'data': 'opaque'},
+        },
+        {'type': 'content_block_stop', 'index': 1},
+        // The rest without the text block.
+        ...stream().skip(4),
+      ];
+      final adapter = _SseAdapter(events, later: [events]);
+      final service = AnthropicService(apiKey: 'k')
+        ..dio.httpClientAdapter = adapter;
+      final thinking = <String>[];
+      final argumentProgress = <int>[];
+      final turn = await service.generateToolTurnStreamWithOptions(
+        MessagesContext([
+          ChatMessage(content: 'Weather in Helsinki?', role: 'user'),
+        ]),
+        model: 'm',
+        tools: _tools,
+        onText: (_) {},
+        onThinking: thinking.add,
+        onToolArguments: argumentProgress.add,
+      );
+      // '{"city": "Helsinki"}' and '{}' for the call without arguments.
+      expect(argumentProgress.last, 22);
+      // Hidden thinking still says that it started.
+      expect(thinking, isNotEmpty);
+      expect(turn.thinkingBlocks, [
+        {'type': 'thinking', 'thinking': '', 'signature': 'sig-1'},
+        {'type': 'redacted_thinking', 'data': 'opaque'},
+      ]);
+      expect(turn.toolCalls, hasLength(2));
+
+      await service.generateToolTurnStreamWithOptions(
+        MessagesContext([
+          ChatMessage(content: 'Weather in Helsinki?', role: 'user'),
+          ChatMessage(
+            content: turn.text,
+            role: 'assistant',
+            toolCalls: turn.toolCalls,
+            thinkingBlocks: turn.thinkingBlocks,
+          ),
+          for (final call in turn.toolCalls)
+            ChatMessage.toolResult(toolCallId: call.id, content: 'ok'),
+        ]),
+        model: 'm',
+        tools: _tools,
+        onText: (_) {},
+      );
+      final assistant = (adapter.bodies.last['messages'] as List)[1] as Map;
+      final blocks = assistant['content'] as List;
+      expect(blocks.take(2), turn.thinkingBlocks);
+      expect(blocks.map((b) => (b as Map)['type']), [
+        'thinking',
+        'redacted_thinking',
+        'tool_use',
+        'tool_use',
+      ]);
+    });
+
     test('an error event fails the turn with its message', () async {
       await expectLater(
         _stream(AnthropicService(apiKey: 'k'), [

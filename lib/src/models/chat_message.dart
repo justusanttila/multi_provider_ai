@@ -13,6 +13,10 @@ class ChatMessage {
   promptId; // For assistant messages: links to the user message ID this responds to
   int? branchId; // For branching: associates message with a specific branch
   String? thinkingContent; // For AI thinking/reasoning process
+
+  /// The provider's reasoning blocks for an assistant turn, sent back
+  /// unchanged before its text and tool calls ([ToolTurn.thinkingBlocks]).
+  List<Map<String, dynamic>> thinkingBlocks;
   String? toolCallId;
   List<ToolCall> toolCalls;
   bool toolResultIsError;
@@ -28,6 +32,7 @@ class ChatMessage {
     this.promptId,
     this.branchId,
     this.thinkingContent,
+    this.thinkingBlocks = const [],
     this.toolCallId,
     this.toolCalls = const [],
     this.toolResultIsError = false,
@@ -56,6 +61,7 @@ class ChatMessage {
     'promptId': promptId,
     'branchId': branchId,
     'thinkingContent': thinkingContent,
+    if (thinkingBlocks.isNotEmpty) 'thinkingBlocks': thinkingBlocks,
     'toolCallId': toolCallId,
     'toolCalls': toolCalls.map((call) => call.toJson()).toList(),
     'toolResultIsError': toolResultIsError,
@@ -73,6 +79,7 @@ class ChatMessage {
           variantIndex: json['variantIndex'] ?? 0,
           promptId: json['promptId'],
           thinkingContent: json['thinkingContent'],
+          thinkingBlocks: thinkingBlocksFromJson(json['thinkingBlocks']),
           toolCallId: json['toolCallId'],
           toolCalls: (json['toolCalls'] as List? ?? const []).map((value) {
             if (value is! Map) {

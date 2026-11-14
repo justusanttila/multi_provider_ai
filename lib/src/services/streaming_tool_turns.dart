@@ -15,7 +15,9 @@ import '../models/tool_calling.dart';
 /// stay source-compatible.
 abstract interface class StreamingToolTurns {
   /// Streams one tool turn. Text is handed to [onText] as it arrives; tool
-  /// calls come only whole, in the returned turn.
+  /// calls come only whole, in the returned turn. [onToolArguments] hears
+  /// how many characters of tool arguments have arrived so far, for
+  /// progress; a service that cannot tell may never call it.
   Future<ToolTurn> generateToolTurnStreamWithOptions(
     AIContextResult context, {
     required String model,
@@ -23,6 +25,7 @@ abstract interface class StreamingToolTurns {
     required FutureOr<void> Function(String text) onText,
     FutureOr<void> Function(String text)? onThinking,
     FutureOr<void> Function()? onToolCallStarted,
+    FutureOr<void> Function(int characters)? onToolArguments,
     CancelToken? cancelToken,
     ToolChoice toolChoice = const ToolChoice.auto(),
     double temperature = 0.6,

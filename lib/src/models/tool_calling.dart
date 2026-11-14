@@ -208,19 +208,28 @@ class ToolTurn {
     String text = '',
     List<ToolCall> toolCalls = const [],
     this.thinking = '',
+    List<Map<String, dynamic>> thinkingBlocks = const [],
     this.stopReason,
     this.inputTokens,
     this.outputTokens,
     this.cacheReadInputTokens,
     this.cacheCreationInputTokens,
   }) : text = text,
-       toolCalls = List.unmodifiable(List<ToolCall>.from(toolCalls));
+       toolCalls = List.unmodifiable(List<ToolCall>.from(toolCalls)),
+       thinkingBlocks = List.unmodifiable(thinkingBlocks);
 
   final String text;
   final List<ToolCall> toolCalls;
 
   /// The reasoning the provider sent apart from the text, if any.
   final String thinking;
+
+  /// The provider's own reasoning blocks, exactly as they came (Anthropic's
+  /// `thinking` and `redacted_thinking` blocks with their signatures). They
+  /// go back unchanged with the assistant turn
+  /// ([ChatMessage.thinkingBlocks]); a tool loop that drops them breaks the
+  /// model's next turn. Empty for providers without such blocks.
+  final List<Map<String, dynamic>> thinkingBlocks;
   final String? stopReason;
   final int? inputTokens;
   final int? outputTokens;
@@ -238,6 +247,7 @@ class ToolTurn {
     'text': text,
     'toolCalls': toolCalls.map((call) => call.toJson()).toList(),
     if (thinking.isNotEmpty) 'thinking': thinking,
+    if (thinkingBlocks.isNotEmpty) 'thinkingBlocks': thinkingBlocks,
     if (stopReason != null) 'stopReason': stopReason,
     if (inputTokens != null) 'inputTokens': inputTokens,
     if (outputTokens != null) 'outputTokens': outputTokens,
@@ -252,6 +262,7 @@ class ToolTurn {
     if ((json['text'] != null && json['text'] is! String) ||
         calls is! List ||
         (json['thinking'] != null && json['thinking'] is! String) ||
+        (json['thinkingBlocks'] != null && json['thinkingBlocks'] is! List) ||
         (json['stopReason'] != null && json['stopReason'] is! String) ||
         (json['inputTokens'] != null && json['inputTokens'] is! num) ||
         (json['outputTokens'] != null && json['outputTokens'] is! num) ||
@@ -268,6 +279,7 @@ class ToolTurn {
         return ToolCall.fromJson(Map<String, dynamic>.from(value));
       }).toList(),
       thinking: json['thinking'] as String? ?? '',
+      thinkingBlocks: thinkingBlocksFromJson(json['thinkingBlocks']),
       stopReason: json['stopReason'] as String?,
       inputTokens: (json['inputTokens'] as num?)?.toInt(),
       outputTokens: (json['outputTokens'] as num?)?.toInt(),
@@ -379,3 +391,12 @@ int _jsonHash(dynamic value) {
   if (value is List) return Object.hashAll(value.map(_jsonHash));
   return value.hashCode;
 }
+
+/// Reads stored provider reasoning blocks ([ToolTurn.thinkingBlocks],
+/// [ChatMessage.thinkingBlocks]); anything that is not a list of objects
+/// reads as none.
+List<Map<String, dynamic>> thinkingBlocksFromJson(Object? value) => [
+  if (value is List)
+    for (final block in value)
+      if (block is Map) Map<String, dynamic>.from(block),
+];
