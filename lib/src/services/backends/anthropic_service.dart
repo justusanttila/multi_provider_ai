@@ -109,6 +109,12 @@ class AnthropicService extends BaseStreamingAiService {
           'name': tool.name,
           'description': tool.description,
           'input_schema': tool.inputSchema,
+          // Without this the API buffers each argument value and sends it
+          // whole once it is complete, so a long string (a translated page)
+          // arrives in one burst at the end and onToolArgumentsDelta hears
+          // nothing until then. The arguments are validated after the
+          // stream ends either way (ToolValidator).
+          if (stream) 'eager_input_streaming': true,
         },
     ];
     final choice = buildAnthropicToolChoice(toolChoice, model: model);
