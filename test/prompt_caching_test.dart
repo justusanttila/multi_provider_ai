@@ -54,6 +54,30 @@ MessagesContext _context() => MessagesContext([
 ]);
 
 void main() {
+  group('Anthropic eager input streaming', () {
+    List<dynamic> tools({required bool stream}) =>
+        AnthropicService(apiKey: 'k').buildToolRequestPayload(
+              messages: _context().messages,
+              model: 'claude-opus-5-5',
+              tools: [_tool],
+              stream: stream,
+            )['tools']
+            as List<dynamic>;
+
+    test('is on for streamed tool turns, so arguments arrive as written', () {
+      expect(tools(stream: true).single['eager_input_streaming'], isTrue);
+    });
+
+    test('is left out of non-streamed requests', () {
+      expect(
+        (tools(stream: false).single as Map).containsKey(
+          'eager_input_streaming',
+        ),
+        isFalse,
+      );
+    });
+  });
+
   group('Anthropic prompt caching', () {
     test('is off unless asked for', () {
       final payload = AnthropicService(apiKey: 'k').buildToolRequestPayload(
