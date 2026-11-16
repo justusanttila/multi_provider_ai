@@ -369,8 +369,12 @@ class AnthropicService extends BaseStreamingAiService {
         final message = error is Map && error['message'] is String
             ? error['message'] as String
             : 'unknown error';
-        throw MalformedProviderResponseFailure(
+        final type = error is Map && error['type'] is String
+            ? error['type'] as String
+            : null;
+        throw ProviderInterruptedFailure(
           'Anthropic stopped the stream: $message',
+          context: {if (type != null) 'errorType': type},
         );
     }
   }

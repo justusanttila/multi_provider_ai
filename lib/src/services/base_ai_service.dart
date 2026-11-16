@@ -519,34 +519,46 @@ abstract class BaseStreamingAiService extends AiService
       },
     );
     final bytes = response.data.stream as Stream<List<int>>;
-    await for (final line
-        in bytes
-            .map<List<int>>((chunk) => chunk)
-            .transform(utf8.decoder)
-            .transform(const LineSplitter())) {
-      if (!line.startsWith('data:')) continue;
-      final raw = line.substring(5).trim();
-      if (raw.isEmpty || raw == '[DONE]') {
-        if (raw == '[DONE]') {
-          turn.ended = true;
-          break;
+    try {
+      await for (final line
+          in bytes
+              .map<List<int>>((chunk) => chunk)
+              .transform(utf8.decoder)
+              .transform(const LineSplitter())) {
+        if (!line.startsWith('data:')) continue;
+        final raw = line.substring(5).trim();
+        if (raw.isEmpty || raw == '[DONE]') {
+          if (raw == '[DONE]') {
+            turn.ended = true;
+            break;
+          }
+          continue;
         }
-        continue;
-      }
-      final decoded = repairJson(raw);
-      if (decoded is! Map) continue;
-      await readToolStreamEvent(decoded, turn, sink);
-      if (onToolArgumentsDelta != null) {
-        await turn._reportArgumentDeltas(onToolArgumentsDelta);
-      }
-      if (onToolArguments != null) {
-        final characters = turn.argumentCharacters;
-        if (characters != reportedArguments) {
-          reportedArguments = characters;
-          await onToolArguments(characters);
+        final decoded = repairJson(raw);
+        if (decoded is! Map) continue;
+        await readToolStreamEvent(decoded, turn, sink);
+        if (onToolArgumentsDelta != null) {
+          await turn._reportArgumentDeltas(onToolArgumentsDelta);
         }
+        if (onToolArguments != null) {
+          final characters = turn.argumentCharacters;
+          if (characters != reportedArguments) {
+            reportedArguments = characters;
+            await onToolArguments(characters);
+          }
+        }
+        if (turn.ended) break;
       }
-      if (turn.ended) break;
+    } on DioException {
+      rethrow;
+    } on ToolFailure {
+      rethrow;
+    } on Exception catch (e) {
+      // The socket closed or reset while the answer streamed in.
+      throw ProviderInterruptedFailure(
+        'The connection dropped while the answer streamed: $e',
+        context: _outputTokenContext(turn.outputTokens),
+      );
     }
     await for (final pending in _flushAutoDetectProbe(text)) {
       final sanitized = _sanitizeChunk(pending, flush: false);
@@ -590,8 +602,15 @@ abstract class BaseStreamingAiService extends AiService
       );
     }
     if (!turn.ended && (stopReason == null || stopReason.isEmpty)) {
-      throw const MalformedProviderResponseFailure(
+      throw ProviderInterruptedFailure(
         'The streamed tool response ended before a terminal event.',
+        context: _outputTokenContext(outputTokens),
+      );
+    }
+    if (stopReason == 'error') {
+      throw ProviderInterruptedFailure(
+        'The provider ended the answer with an error.',
+        context: _outputTokenContext(outputTokens),
       );
     }
     // A `length` stop (`max_tokens` on Anthropic) cuts the arguments
@@ -696,6 +715,17 @@ abstract class BaseStreamingAiService extends AiService
     }
     final choices = event['choices'];
     if (choices is! List || choices.isEmpty || choices.first is! Map) {
+      // OpenRouter and other OpenAI-style servers send a provider error
+      // mid-stream as an event with only an `error` field.
+      final error = event['error'];
+      if (error != null) {
+        final message = error is Map
+            ? (error['message'] ?? error['code'] ?? 'unknown error').toString()
+            : error.toString();
+        throw ProviderInterruptedFailure(
+          'The provider stopped the stream: $message',
+        );
+      }
       return;
     }
     turn.sawPayload = true;
@@ -1331,3 +1361,7 @@ String _clipArguments(String arguments, {int keep = 4000}) =>
     : '${arguments.substring(0, keep)}'
           '\n… ${arguments.length - keep * 2} chars omitted …\n'
           '${arguments.substring(arguments.length - keep)}';
+
+Map<String, String> _outputTokenContext(int? outputTokens) => {
+  if (outputTokens != null) 'outputTokens': '$outputTokens',
+};

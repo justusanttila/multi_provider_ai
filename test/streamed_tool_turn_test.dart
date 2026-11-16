@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -44,6 +45,44 @@ class _SseAdapter implements HttpClientAdapter {
 
   @override
   void close({bool force = false}) {}
+}
+
+/// Sends one event, then fails the way a reset socket does.
+class _DroppingAdapter implements HttpClientAdapter {
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    final controller = StreamController<Uint8List>();
+    controller.add(
+      Uint8List.fromList(
+        utf8.encode('data: {"choices":[{"delta":{"content":"Hi"}}]}\n\n'),
+      ),
+    );
+    scheduleMicrotask(() {
+      controller.addError(const _SocketDrop('Connection reset by peer'));
+      controller.close();
+    });
+    return ResponseBody(
+      controller.stream,
+      200,
+      headers: {
+        Headers.contentTypeHeader: ['text/event-stream'],
+      },
+    );
+  }
+
+  @override
+  void close({bool force = false}) {}
+}
+
+class _SocketDrop implements Exception {
+  const _SocketDrop(this.message);
+  final String message;
+  @override
+  String toString() => 'HttpException: $message';
 }
 
 final _tools = <ToolDefinition>[
@@ -372,10 +411,80 @@ void main() {
           },
         ]),
         throwsA(
-          isA<MalformedProviderResponseFailure>().having(
+          isA<ProviderInterruptedFailure>()
+              .having(
+                (failure) => failure.message,
+                'message',
+                contains('Overloaded'),
+              )
+              .having(
+                (failure) => failure.context['errorType'],
+                'errorType',
+                'overloaded_error',
+              ),
+        ),
+      );
+    });
+  });
+
+  group('interrupted streams', () {
+    test(
+      'a stream that ends before its last event is an interruption',
+      () async {
+        await expectLater(
+          _stream(OpenAIService(apiKey: 'k'), [
+            {
+              'choices': [
+                {
+                  'delta': {'content': 'Partial'},
+                },
+              ],
+            },
+          ]),
+          throwsA(isA<ProviderInterruptedFailure>()),
+        );
+      },
+    );
+
+    test('an OpenAI-style error event is an interruption', () async {
+      await expectLater(
+        _stream(OpenAIService(apiKey: 'k'), [
+          {
+            'choices': [
+              {
+                'delta': {'content': 'Partial'},
+              },
+            ],
+          },
+          {
+            'error': {'message': 'Upstream overloaded', 'code': 502},
+          },
+        ]),
+        throwsA(
+          isA<ProviderInterruptedFailure>().having(
             (failure) => failure.message,
             'message',
-            contains('Overloaded'),
+            contains('Upstream overloaded'),
+          ),
+        ),
+      );
+    });
+
+    test('a connection that drops mid-stream is an interruption', () async {
+      final service = OpenAIService(apiKey: 'k');
+      service.dio.httpClientAdapter = _DroppingAdapter();
+      await expectLater(
+        service.generateToolTurnStreamWithOptions(
+          MessagesContext([ChatMessage(content: 'Hi', role: 'user')]),
+          model: 'm',
+          tools: _tools,
+          onText: (_) {},
+        ),
+        throwsA(
+          isA<ProviderInterruptedFailure>().having(
+            (failure) => failure.message,
+            'message',
+            contains('Connection reset'),
           ),
         ),
       );

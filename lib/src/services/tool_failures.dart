@@ -30,6 +30,19 @@ class MalformedProviderResponseFailure extends ToolFailure {
   }) : super(message, context: context);
 }
 
+/// The provider stopped a streamed answer partway: it sent an error event
+/// (Anthropic's `overloaded_error`, for one), the stream closed before its
+/// final event, or the connection dropped while it streamed. Nothing is
+/// wrong with the request or the model's answer; trying again later
+/// usually works, so callers should wait and retry rather than count it
+/// as a bad answer.
+class ProviderInterruptedFailure extends ToolFailure {
+  const ProviderInterruptedFailure(
+    String message, {
+    Map<String, String> context = const {},
+  }) : super(message, context: context);
+}
+
 class MalformedToolArgumentsFailure extends ToolFailure {
   const MalformedToolArgumentsFailure(
     String message, {
@@ -85,6 +98,7 @@ class ToolFailureCodec {
     UnsupportedToolCapabilityFailure() => 'unsupported_tool_capability',
     InvalidToolDefinitionFailure() => 'invalid_tool_definition',
     MalformedProviderResponseFailure() => 'malformed_provider_response',
+    ProviderInterruptedFailure() => 'provider_interrupted',
     MalformedToolArgumentsFailure() => 'malformed_tool_arguments',
     UnknownToolFailure() => 'unknown_tool',
     ToolArgumentsSchemaFailure() => 'tool_arguments_schema',
@@ -112,6 +126,8 @@ class ToolFailureCodec {
         InvalidToolDefinitionFailure(message, context: context),
       'malformed_provider_response' || 'MalformedProviderResponseFailure' =>
         MalformedProviderResponseFailure(message, context: context),
+      'provider_interrupted' || 'ProviderInterruptedFailure' =>
+        ProviderInterruptedFailure(message, context: context),
       'malformed_tool_arguments' || 'MalformedToolArgumentsFailure' =>
         MalformedToolArgumentsFailure(message, context: context),
       'unknown_tool' ||
