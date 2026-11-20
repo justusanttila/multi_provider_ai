@@ -799,6 +799,62 @@ void main() {
   );
 
   test(
+    'resume without continueRun closes the batch without asking the model',
+    () async {
+      final service = _ScriptedService([
+        ToolTurn(
+          toolCalls: [
+            ToolCall(
+              id: 'call-1',
+              name: 'weather',
+              arguments: {'city': 'Helsinki'},
+            ),
+          ],
+        ),
+      ]);
+      var executions = 0;
+      final coordinator = ToolCoordinator(
+        service: service,
+        tools: [
+          RegisteredTool(
+            definition: definition(),
+            policy: ToolExecutionPolicy.requiresApproval,
+            handler: (call, {cancelToken}) async {
+              executions++;
+              return ToolResult(toolCallId: call.id, content: '15 C');
+            },
+          ),
+        ],
+      );
+      final paused = await coordinator.run(
+        MessagesContext([
+          ChatMessage(content: 'Weather?', role: MessageRole.user),
+        ]),
+        model: 'test',
+      );
+      final closed = await coordinator.resume(
+        paused,
+        model: 'test',
+        approvedCallIds: const {},
+        rejectedCallResults: {
+          'call-1': ToolResult(
+            toolCallId: 'call-1',
+            content: 'Left unanswered.',
+            isError: true,
+          ),
+        },
+        continueRun: false,
+      );
+      expect(executions, 0);
+      expect(service.requests, hasLength(1));
+      expect(closed.isPaused, isFalse);
+      expect(closed.stopReason, 'resolved');
+      expect(closed.messages.last.toolCallId, 'call-1');
+      expect(closed.messages.last.content, 'Left unanswered.');
+    },
+  );
+
+  test(
     'coordinator returns schema failures without invoking a handler',
     () async {
       final service = _ScriptedService([

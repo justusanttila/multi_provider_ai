@@ -339,6 +339,12 @@ class ToolCoordinator {
 
   /// Resolves a paused batch. Timed-out mutation calls need an application-supplied
   /// [reconciledResults] entry; they are never executed a second time by this runner.
+  ///
+  /// With [continueRun] false the batch is only closed: its results are
+  /// appended and the outcome returns without asking the model again
+  /// (stopReason `resolved`). Use it when the user moves on with a new
+  /// message, so that message follows the results instead of the model's
+  /// answer to them.
   Future<ToolRunOutcome> resume(
     ToolRunOutcome paused, {
     required String model,
@@ -347,6 +353,7 @@ class ToolCoordinator {
     Map<String, ToolResult> rejectedCallResults = const {},
     CancelToken? cancelToken,
     ToolRunEventListener? onEvent,
+    bool continueRun = true,
   }) async {
     if (!paused.isPaused) return paused;
     final resolved = <PendingToolCall>[];
@@ -440,6 +447,14 @@ class ToolCoordinator {
       return ToolRunOutcome(
         messages: messages,
         stopReason: 'terminal_tool',
+        rounds: paused.rounds,
+        callsUsed: paused.callsUsed,
+      );
+    }
+    if (!continueRun) {
+      return ToolRunOutcome(
+        messages: messages,
+        stopReason: 'resolved',
         rounds: paused.rounds,
         callsUsed: paused.callsUsed,
       );
