@@ -246,7 +246,8 @@ class ReplicateService extends BaseStreamingAiService {
 
         final stream = response.data.stream as Stream<List<int>>;
         final lineStream = stream
-            .map((list) => utf8.decode(list, allowMalformed: true))
+            .cast<List<int>>()
+            .transform(const Utf8Decoder(allowMalformed: true))
             .transform(const LineSplitter());
 
         String? eventType;
