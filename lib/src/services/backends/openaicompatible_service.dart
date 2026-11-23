@@ -41,7 +41,11 @@ class OpenaiCompatibleService extends BaseStreamingAiService {
          ),
          thinkingConfig:
              ThinkingTokenConfig.none, // Auto-detect thinking format at runtime
-       );
+       ) {
+    // A local server can spend minutes reading a long prompt before the
+    // first token, so it gets the whole receive timeout to start.
+    streamStartTimeout = receiveTimeout ?? const Duration(minutes: 5);
+  }
 
   @override
   Map<String, dynamic> buildRequestPayload({

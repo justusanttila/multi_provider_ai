@@ -21,6 +21,7 @@ import './streaming_tool_turns.dart';
 import './tool_capabilities.dart';
 import './tool_failures.dart';
 import './tool_validation.dart';
+import './stream_stall_guard.dart';
 
 /// Base class for AI services that support streaming responses
 abstract class BaseStreamingAiService extends AiService
@@ -46,7 +47,32 @@ abstract class BaseStreamingAiService extends AiService
       ) {
     dio.options.validateStatus = (status) =>
         status != null && status >= 200 && status < 300;
+    // Without these a request on a dead network waits for the operating
+    // system to give up, which on phones can take minutes or never happen.
+    // A backend that needs longer sets its own before this runs.
+    dio.options.connectTimeout ??= const Duration(seconds: 30);
+    dio.options.receiveTimeout ??= const Duration(minutes: 10);
   }
+
+  /// How long a streamed answer may take to send its first bytes after the
+  /// headers. It covers a model that thinks without streaming its reasoning,
+  /// so it is generous.
+  Duration streamStartTimeout = const Duration(minutes: 2);
+
+  /// How long a streamed answer may go quiet once bytes have arrived before
+  /// the connection counts as stalled and the request fails with a
+  /// [DioExceptionType.receiveTimeout], which callers can retry.
+  Duration streamStallTimeout = const Duration(seconds: 60);
+
+  /// The body of a streamed [response], ended with a receive timeout when
+  /// it stalls (see [guardStreamStalls]).
+  @protected
+  Stream<List<int>> streamedBody(Response response) => guardStreamStalls(
+    response.data.stream as Stream<List<int>>,
+    requestOptions: response.requestOptions,
+    start: streamStartTimeout,
+    stall: streamStallTimeout,
+  );
 
   /// Override the thinking-token config post-construction.
   void applyConfig({ThinkingTokenConfig? thinkingConfig}) {
@@ -518,7 +544,7 @@ abstract class BaseStreamingAiService extends AiService
         await onToolCallStarted?.call();
       },
     );
-    final bytes = response.data.stream as Stream<List<int>>;
+    final bytes = streamedBody(response);
     try {
       await for (final line
           in bytes
@@ -917,7 +943,7 @@ abstract class BaseStreamingAiService extends AiService
     StringBuffer outputBuffer, {
     Function(int?, int?)? onUsageReceived,
   }) async* {
-    final stream = response.data.stream as Stream<List<int>>;
+    final stream = streamedBody(response);
     final stringStream = stream
         .map<List<int>>((chunk) => chunk)
         .transform(utf8.decoder);
@@ -1071,7 +1097,9 @@ abstract class BaseStreamingAiService extends AiService
         );
       }
       if (!sawTerminalEvent) {
-        throw const MalformedProviderResponseFailure(
+        // The connection closed early, as proxies and mobile networks do
+        // when they drop a long response; the answer itself was fine.
+        throw const ProviderInterruptedFailure(
           'The streamed response ended before a terminal event.',
         );
       }
