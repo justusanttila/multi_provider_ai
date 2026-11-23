@@ -250,6 +250,7 @@ class AnthropicService extends BaseStreamingAiService {
           : null,
       cacheReadInputTokens: _usageInt(usage, 'cache_read_input_tokens'),
       cacheCreationInputTokens: _usageInt(usage, 'cache_creation_input_tokens'),
+      cacheCountedInInput: false,
     );
   }
 
@@ -265,6 +266,7 @@ class AnthropicService extends BaseStreamingAiService {
     switch (event['type']) {
       case 'message_start':
         turn.sawPayload = true;
+        turn.cacheCountedInInput = false;
         final message = event['message'];
         final usage = message is Map ? message['usage'] : null;
         if (usage is Map && usage['input_tokens'] is num) {

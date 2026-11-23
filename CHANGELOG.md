@@ -4,6 +4,11 @@ All notable changes to this package will be documented in this file.
 
 ## Unreleased
 
+- `ToolTurn.promptTokens` and `contextTokens` count a turn's whole prompt
+  (and prompt plus answer) the same way for every provider. Anthropic's
+  `input_tokens` leaves out cache reads and writes while OpenAI's
+  `prompt_tokens` includes them; the new `ToolTurn.cacheCountedInInput`
+  says which, and the getters add the cache in when it is apart.
 - Prompt caching. `AiServiceFactory.createService(promptCaching: true)`
   (or `AnthropicService(promptCaching: true)`) adds Anthropic's automatic
   top-level `cache_control`, so a conversation that grows turn by turn reads
