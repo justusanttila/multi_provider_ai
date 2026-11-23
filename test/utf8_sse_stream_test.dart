@@ -67,7 +67,7 @@ void main() {
 
     await expectLater(
       service.parseSSEStream(response, StringBuffer()).drain<void>(),
-      throwsA(isA<MalformedProviderResponseFailure>()),
+      throwsA(isA<ProviderInterruptedFailure>()),
     );
   });
 }

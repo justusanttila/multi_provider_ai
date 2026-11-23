@@ -533,7 +533,7 @@ class GoogleService extends BaseStreamingAiService {
         ),
       );
 
-      final stream = response.data.stream as Stream<List<int>>;
+      final stream = streamedBody(response);
       final lineStream = stream
           .cast<List<int>>()
           .transform(const Utf8Decoder(allowMalformed: true))
