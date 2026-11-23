@@ -130,6 +130,9 @@ void main() {
       });
       expect(turn.cacheReadInputTokens, 4000);
       expect(turn.cacheCreationInputTokens, 900);
+      // Anthropic's input count leaves the cache out; the prompt has it.
+      expect(turn.promptTokens, 12 + 4000 + 900);
+      expect(turn.contextTokens, 12 + 4000 + 900 + 3);
       final copy = ToolTurn.fromJson(
         jsonDecode(jsonEncode(turn.toJson())) as Map<String, dynamic>,
       );
@@ -177,6 +180,8 @@ void main() {
       expect(adapter.sent!['cache_control'], {'type': 'ephemeral'});
       expect(turn.cacheReadInputTokens, 5000);
       expect(turn.cacheCreationInputTokens, 200);
+      expect(turn.promptTokens, 5210);
+      expect(turn.contextTokens, 5212);
       expect(turn.text, 'Hi');
     });
   });
@@ -197,5 +202,13 @@ void main() {
     });
     expect(turn.cacheReadInputTokens, 2048);
     expect(turn.cacheCreationInputTokens, isNull);
+    // prompt_tokens already counts the cached ones.
+    expect(turn.promptTokens, 3000);
+    expect(turn.contextTokens, 3005);
+  });
+
+  test('a turn without usage has no context count', () {
+    expect(ToolTurn(text: 'x').promptTokens, isNull);
+    expect(ToolTurn(text: 'x').contextTokens, isNull);
   });
 }

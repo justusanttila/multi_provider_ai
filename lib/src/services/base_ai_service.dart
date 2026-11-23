@@ -689,6 +689,7 @@ abstract class BaseStreamingAiService extends AiService
       outputTokens: outputTokens,
       cacheReadInputTokens: turn.cacheReadInputTokens,
       cacheCreationInputTokens: turn.cacheCreationInputTokens,
+      cacheCountedInInput: turn.cacheCountedInInput,
     );
   }
 
@@ -1237,6 +1238,10 @@ class ToolStreamTurn {
   int? outputTokens;
   int? cacheReadInputTokens;
   int? cacheCreationInputTokens;
+
+  /// See [ToolTurn.cacheCountedInInput]; a backend whose input count
+  /// leaves the cache out sets this to false.
+  bool cacheCountedInInput = true;
 
   /// Set once an event of this backend's format has arrived, so a stream of
   /// nothing recognisable fails instead of reading as an empty answer.

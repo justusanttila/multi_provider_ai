@@ -214,6 +214,7 @@ class ToolTurn {
     this.outputTokens,
     this.cacheReadInputTokens,
     this.cacheCreationInputTokens,
+    this.cacheCountedInInput = true,
   }) : text = text,
        toolCalls = List.unmodifiable(List<ToolCall>.from(toolCalls)),
        thinkingBlocks = List.unmodifiable(thinkingBlocks);
@@ -241,6 +242,28 @@ class ToolTurn {
   /// Only providers with explicit caching (Anthropic) report this.
   final int? cacheCreationInputTokens;
 
+  /// Whether [inputTokens] already includes the cached tokens. True for
+  /// OpenAI-style usage (`prompt_tokens` counts `cached_tokens`) and
+  /// Gemini; false for Anthropic, whose `input_tokens` leaves out the
+  /// cache reads and writes.
+  final bool cacheCountedInInput;
+
+  /// Every token of the prompt the model read, cached or not, the same way
+  /// for every provider. Null when the provider did not report usage.
+  int? get promptTokens {
+    final input = inputTokens;
+    if (input == null) return null;
+    if (cacheCountedInInput) return input;
+    return input + (cacheReadInputTokens ?? 0) + (cacheCreationInputTokens ?? 0);
+  }
+
+  /// How much of the model's context this turn filled: the whole prompt
+  /// plus the answer. Null when the provider did not report usage.
+  int? get contextTokens {
+    final prompt = promptTokens;
+    return prompt == null ? null : prompt + (outputTokens ?? 0);
+  }
+
   bool get requiresToolResults => toolCalls.isNotEmpty;
 
   Map<String, dynamic> toJson() => {
@@ -255,6 +278,7 @@ class ToolTurn {
       'cacheReadInputTokens': cacheReadInputTokens,
     if (cacheCreationInputTokens != null)
       'cacheCreationInputTokens': cacheCreationInputTokens,
+    if (!cacheCountedInInput) 'cacheCountedInInput': false,
   };
 
   factory ToolTurn.fromJson(Map<String, dynamic> json) {
@@ -286,6 +310,7 @@ class ToolTurn {
       cacheReadInputTokens: (json['cacheReadInputTokens'] as num?)?.toInt(),
       cacheCreationInputTokens: (json['cacheCreationInputTokens'] as num?)
           ?.toInt(),
+      cacheCountedInInput: json['cacheCountedInInput'] != false,
     );
   }
 
@@ -298,6 +323,7 @@ class ToolTurn {
       outputTokens == other.outputTokens &&
       cacheReadInputTokens == other.cacheReadInputTokens &&
       cacheCreationInputTokens == other.cacheCreationInputTokens &&
+      cacheCountedInInput == other.cacheCountedInInput &&
       _jsonEquals(toolCalls, other.toolCalls);
 
   @override
