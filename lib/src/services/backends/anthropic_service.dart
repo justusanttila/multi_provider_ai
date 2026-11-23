@@ -21,20 +21,20 @@ class AnthropicService extends BaseStreamingAiService {
     required String apiKey,
     this.promptCaching = false,
   }) : super(
-         Dio(
-           BaseOptions(
-             baseUrl:
-                 baseUrl ??
-                 BackendConfig.forBackend(ApiBackend.anthropic).baseUrl,
-             headers: {
-               'Content-Type': 'application/json',
-               ...BackendConfig.forBackend(
-                 ApiBackend.anthropic,
-               ).authStrategy.getHeaders(apiKey),
-             },
-           ),
-         ),
-       );
+        Dio(
+          BaseOptions(
+            baseUrl:
+                baseUrl ??
+                BackendConfig.forBackend(ApiBackend.anthropic).baseUrl,
+            headers: {
+              'Content-Type': 'application/json',
+              ...BackendConfig.forBackend(
+                ApiBackend.anthropic,
+              ).authStrategy.getHeaders(apiKey),
+            },
+          ),
+        ),
+      );
 
   @override
   Map<String, dynamic> buildRequestPayload({
