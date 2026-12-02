@@ -173,7 +173,7 @@ class ProviderMenu {
   /// The main part holds the popular providers, every provider in
   /// [configured] (those the user has given a key), and [selected] whatever
   /// it is, in the backends' order; then the custom providers in the order
-  /// they were added. The plain OpenAI-compatible backend is not listed:
+  /// they were added, and [selected] when it is a custom one not among them. The plain OpenAI-compatible backend is not listed:
   /// custom providers take its place. The rest go to [more].
   factory ProviderMenu.build({
     required Set<ApiBackend> configured,
@@ -191,6 +191,18 @@ class ProviderMenu {
       (shown ? main : more).add(ProviderChoice.builtIn(backend));
     }
     main.addAll(customs.map(ProviderChoice.custom));
+    // A selected custom provider missing from the list (settings still
+    // loading, or saved before the list existed) still gets its entry, so
+    // the list always holds what it shows as chosen.
+    if (selected != null &&
+        CustomProvider.isCustomId(selected) &&
+        !customs.any((custom) => custom.id == selected)) {
+      main.add(
+        ProviderChoice.custom(
+          CustomProvider(id: selected, name: CustomProvider.legacyName),
+        ),
+      );
+    }
     return ProviderMenu(main: main, more: more);
   }
 }

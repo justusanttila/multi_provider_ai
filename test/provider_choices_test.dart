@@ -87,5 +87,15 @@ void main() {
       expect(menu.find('custom-1')?.custom, custom);
       expect(menu.find('nothing'), isNull);
     });
+
+    test('a selected custom provider not in the list still gets an entry', () {
+      final menu = ProviderMenu.build(
+        configured: {},
+        customs: [],
+        selected: CustomProvider.legacyId,
+      );
+      expect(menu.main.last.id, CustomProvider.legacyId);
+      expect(menu.main.last.label, CustomProvider.legacyName);
+    });
   });
 }
