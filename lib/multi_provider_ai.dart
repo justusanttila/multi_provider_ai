@@ -9,6 +9,7 @@ library multi_provider_ai;
 export 'src/constants/api_config.dart';
 export 'src/constants/message_roles.dart';
 export 'src/constants/message_format.dart';
+export 'src/constants/provider_choices.dart';
 
 // Models
 export 'src/models/ai_context_result.dart';

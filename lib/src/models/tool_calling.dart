@@ -254,7 +254,9 @@ class ToolTurn {
     final input = inputTokens;
     if (input == null) return null;
     if (cacheCountedInInput) return input;
-    return input + (cacheReadInputTokens ?? 0) + (cacheCreationInputTokens ?? 0);
+    return input +
+        (cacheReadInputTokens ?? 0) +
+        (cacheCreationInputTokens ?? 0);
   }
 
   /// How much of the model's context this turn filled: the whole prompt
