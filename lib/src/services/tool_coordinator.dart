@@ -291,6 +291,7 @@ class ToolCoordinator {
     bool autoApproveRequiredTools = false,
     this.historyType,
     this.historyRef,
+    this.onToolArgumentsDelta,
   }) : tools = List.unmodifiable(List<RegisteredTool>.from(tools)) {
     _autoApproveRequiredTools = autoApproveRequiredTools;
     ToolValidator.validateDefinitions(
@@ -317,6 +318,12 @@ class ToolCoordinator {
   /// Passed to [TokenHistoryService.addCall] so the caller can match the
   /// entry to its own records.
   final String? historyRef;
+
+  /// Hears the argument text of each tool call as it streams in, for a
+  /// caller that watches what the model writes into its arguments (for
+  /// example to stop one stuck repeating itself). Only services that stream
+  /// tool calls report it; others hand the arguments over whole.
+  final FutureOr<void> Function(ToolArgumentsDelta delta)? onToolArgumentsDelta;
   late bool _autoApproveRequiredTools;
 
   void setAutoApproveRequiredTools(bool enabled) {
@@ -844,6 +851,7 @@ class ToolCoordinator {
                   const ToolRunEvent(ToolRunEventType.toolCallStreaming),
                 );
               },
+              onToolArgumentsDelta: onToolArgumentsDelta,
             ),
           );
         } on MalformedToolArgumentsFailure {
