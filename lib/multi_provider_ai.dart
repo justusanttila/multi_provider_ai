@@ -22,6 +22,7 @@ export 'src/utils/error_messages.dart';
 export 'src/utils/logger.dart';
 export 'src/utils/token_history_service.dart';
 export 'src/utils/context_builder.dart';
+export 'src/utils/repetition_loop_detector.dart';
 
 // Streaming types
 export 'src/services/streaming_chunk.dart';
