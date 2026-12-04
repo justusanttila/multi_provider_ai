@@ -159,6 +159,16 @@ class _StreamingScriptedService extends BaseStreamingAiService {
       await onThinking?.call('Considering the options');
       await onText('Before the card.');
       await onToolCallStarted?.call();
+      await onToolArgumentsDelta?.call(
+        const ToolArgumentsDelta(
+          callIndex: 0,
+          toolName: 'weather',
+          text: '{"city":',
+        ),
+      );
+      await onToolArgumentsDelta?.call(
+        const ToolArgumentsDelta(callIndex: 0, text: '"Helsinki"}'),
+      );
       return ToolTurn(
         text: 'Before the card.',
         toolCalls: [
@@ -1711,5 +1721,26 @@ void main() {
         throwsA(isA<ToolFormatException>()),
       );
     }
+  });
+
+  test('streamed tool arguments reach the coordinator\'s listener', () async {
+    final deltas = <ToolArgumentsDelta>[];
+    await ToolCoordinator(
+      service: _StreamingScriptedService(),
+      tools: [
+        RegisteredTool(
+          definition: definition(),
+          handler: (call, {cancelToken}) async =>
+              ToolResult(toolCallId: call.id, content: 'Sunny'),
+        ),
+      ],
+      onToolArgumentsDelta: deltas.add,
+    ).run(
+      MessagesContext([ChatMessage(content: 'Plan it', role: 'user')]),
+      model: 'test',
+    );
+
+    expect(deltas.map((delta) => delta.text).join(), '{"city":"Helsinki"}');
+    expect(deltas.first.toolName, 'weather');
   });
 }
