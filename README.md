@@ -202,6 +202,14 @@ RelayHost(localService).handleJson(requestJson).listen(sendBack);
 Cancelling a request's `CancelToken` withdraws it, and the host cancels its
 local request.
 
+Only temperature crosses the relay. A service's other sampling settings
+(`SamplingSettings`: top P, top K, min P, the penalties) stay on the app's
+side, so the relay's local server uses its own. Carrying them would take an
+optional `sampling` field on `RelayRequest` (an older host ignores it, so the
+version can stay), passed per request by `RelayHost` rather than set on its
+shared local service, and the host announcing that it takes them so apps
+offer the settings only then.
+
 ## License
 
 MIT. See `LICENSE`.
