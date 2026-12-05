@@ -61,6 +61,10 @@ class OpenaiCompatibleService extends BaseStreamingAiService {
       temperature: temperature,
       maxTokens: maxTokens,
       stream: stream,
+      sampling: sampling,
+      // llama.cpp and LM Studio read the repetition penalty under this
+      // name; vLLM and the hosted servers under the OpenAI-style one.
+      extraParams: {'repeat_penalty': ?sampling.repetitionPenalty},
     );
   }
 

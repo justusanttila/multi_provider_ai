@@ -77,6 +77,7 @@ class OpenRouterService extends BaseStreamingAiService {
       temperature: temperature,
       maxTokens: maxTokens,
       stream: stream,
+      sampling: sampling,
     );
   }
 }

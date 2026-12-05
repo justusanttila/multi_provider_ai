@@ -1,4 +1,5 @@
 import '../constants/api_config.dart';
+import '../models/sampling_settings.dart';
 import './ai_service.dart';
 import './base_ai_service.dart';
 import './model_fetch_exception.dart';
@@ -57,7 +58,8 @@ class AiServiceFactory {
   /// Create an AI service for the specified backend.
   ///
   /// Pass [thinkingConfig] to override the service's parser config after
-  /// construction.
+  /// construction. Of [sampling], only what [backend] takes
+  /// ([ApiBackend.samplingParams]) goes into its requests.
   static AiService createService({
     required ApiBackend backend,
     String? apiKey,
@@ -68,6 +70,7 @@ class AiServiceFactory {
     String azureApiVersion = '2024-02-15-preview',
     ThinkingTokenConfig? thinkingConfig,
     bool promptCaching = false,
+    SamplingSettings sampling = SamplingSettings.none,
   }) {
     final config = BackendConfig.forBackend(backend);
     final raw = _rawService(
@@ -81,7 +84,11 @@ class AiServiceFactory {
       azureApiVersion: azureApiVersion,
       promptCaching: promptCaching,
     );
-    return _configured(raw, thinkingConfig);
+    final service = _configured(raw, thinkingConfig);
+    if (service is BaseStreamingAiService) {
+      service.applyConfig(sampling: sampling.only(backend.samplingParams));
+    }
+    return service;
   }
 
   static AiService _rawService({

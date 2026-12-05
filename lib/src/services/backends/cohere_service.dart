@@ -40,6 +40,7 @@ class CohereService extends BaseStreamingAiService {
       temperature: temperature,
       maxTokens: maxTokens,
       stream: stream,
+      sampling: sampling,
     );
   }
 }

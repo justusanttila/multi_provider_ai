@@ -60,7 +60,11 @@ class BedrockService extends BaseStreamingAiService {
     return {
       ..._converseBase(messages),
       'messages': _converseMessages(messages),
-      'inferenceConfig': {'maxTokens': maxTokens, 'temperature': temperature},
+      'inferenceConfig': {
+        'maxTokens': maxTokens,
+        'temperature': temperature,
+        'topP': ?sampling.topP,
+      },
     };
   }
 
@@ -162,7 +166,11 @@ class BedrockService extends BaseStreamingAiService {
     return {
       ..._converseBase(messages),
       'messages': _converseMessages(messages),
-      'inferenceConfig': {'maxTokens': maxTokens, 'temperature': temperature},
+      'inferenceConfig': {
+        'maxTokens': maxTokens,
+        'temperature': temperature,
+        'topP': ?sampling.topP,
+      },
       'toolConfig': {
         'tools': [
           for (final tool in tools)

@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../../models/chat_message.dart';
+import '../../models/sampling_settings.dart';
 import '../../models/tool_calling.dart';
 
 /// Utility for building common AI API request payloads
@@ -24,6 +25,7 @@ class RequestBuilder {
     bool sendTemperature = true,
     String maxTokensField = 'max_tokens',
     bool returnReasoning = false,
+    SamplingSettings sampling = SamplingSettings.none,
   }) {
     final turnStart = messages.lastIndexWhere((m) => m.role == 'user') + 1;
     String? reasoningOf(int index) {
@@ -39,6 +41,7 @@ class RequestBuilder {
           _message(m, reasoningOf(index)),
       ],
       if (sendTemperature) 'temperature': temperature,
+      ...sampling.toOpenAiFields(),
       maxTokensField: maxTokens,
       'stream': stream,
     };
@@ -116,6 +119,7 @@ class RequestBuilder {
     required int maxTokens,
     required bool stream,
     Map<String, dynamic>? extraParams,
+    SamplingSettings sampling = SamplingSettings.none,
   }) {
     final payload = buildChatPayload(
       messages: messages,
@@ -124,6 +128,7 @@ class RequestBuilder {
       maxTokens: maxTokens,
       stream: stream,
       extraParams: extraParams,
+      sampling: sampling,
     );
 
     // Include usage data in streaming responses

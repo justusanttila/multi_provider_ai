@@ -9,6 +9,7 @@ import 'package:retry/retry.dart';
 import '../utils/token_history_service.dart';
 import '../models/ai_context_result.dart';
 import '../models/chat_message.dart';
+import '../models/sampling_settings.dart';
 import '../models/tool_calling.dart';
 import '../utils/error_messages.dart';
 import '../utils/token_service.dart';
@@ -74,12 +75,22 @@ abstract class BaseStreamingAiService extends AiService
     stall: streamStallTimeout,
   );
 
-  /// Override the thinking-token config post-construction.
-  void applyConfig({ThinkingTokenConfig? thinkingConfig}) {
+  /// The sampling settings sent with every request besides temperature,
+  /// in this backend's own request shape. Only what the backend takes is
+  /// set here (see [AiServiceFactory.createService]).
+  SamplingSettings sampling = SamplingSettings.none;
+
+  /// Override the thinking-token config or the sampling settings
+  /// post-construction.
+  void applyConfig({
+    ThinkingTokenConfig? thinkingConfig,
+    SamplingSettings? sampling,
+  }) {
     if (thinkingConfig != null) {
       _thinkingParser = ThinkingTokenParser(thinkingConfig);
       _autoDetectProbeBuffer.clear();
     }
+    if (sampling != null) this.sampling = sampling;
   }
 
   /// Reset per-stream parser buffers/state.
