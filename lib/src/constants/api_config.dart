@@ -1,3 +1,5 @@
+import '../models/sampling_settings.dart';
+
 /// API configuration constants
 class ApiConfig {
   // OpenAI
@@ -139,6 +141,35 @@ enum ApiBackend {
   bool get supportsTemperature => switch (this) {
     ApiBackend.anthropic || ApiBackend.openai => false,
     _ => true,
+  };
+
+  /// The sampling settings besides temperature that this backend takes.
+  /// Anthropic and OpenAI take none for the same reason as temperature.
+  /// Gemini and Bedrock have their own request shapes and take what those
+  /// carry for every model; the OpenAI-style providers take what their API
+  /// documents. A custom provider gets all of them, since a local server
+  /// (llama.cpp, LM Studio, vLLM) reads them and the others ignore them.
+  Set<SamplingParam> get samplingParams => switch (this) {
+    ApiBackend.anthropic ||
+    ApiBackend.openai ||
+    ApiBackend.replicate => const {},
+    ApiBackend.google => const {SamplingParam.topP, SamplingParam.topK},
+    ApiBackend.bedrock ||
+    ApiBackend.groq ||
+    ApiBackend.grok => const {SamplingParam.topP},
+    ApiBackend.mistral ||
+    ApiBackend.cohere ||
+    ApiBackend.deepseek ||
+    ApiBackend.huggingface ||
+    ApiBackend.azureOpenai => const {
+      SamplingParam.topP,
+      SamplingParam.frequencyPenalty,
+      SamplingParam.presencePenalty,
+    },
+    ApiBackend.openrouter ||
+    ApiBackend.together ||
+    ApiBackend.venice ||
+    ApiBackend.openaicompatible => SamplingParam.values.toSet(),
   };
 
   static ApiBackend fromString(String value) {

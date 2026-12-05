@@ -139,6 +139,8 @@ class GoogleService extends BaseStreamingAiService {
       'contents': contents,
       'generationConfig': {
         'temperature': temperature,
+        'topP': ?sampling.topP,
+        'topK': ?sampling.topK,
         'maxOutputTokens': maxTokens,
       },
     };
@@ -190,6 +192,8 @@ class GoogleService extends BaseStreamingAiService {
       'contents': _buildToolContents(messages),
       'generationConfig': {
         'temperature': temperature,
+        'topP': ?sampling.topP,
+        'topK': ?sampling.topK,
         'maxOutputTokens': maxTokens,
       },
       'tools': [
