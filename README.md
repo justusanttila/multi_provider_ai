@@ -5,8 +5,13 @@ A Flutter package that exposes a single API over many LLM providers, with:
 - one-shot and streaming generation
 - unified streaming chunks (`text`, `thinking`, `usage`)
 - thinking-token parsing across multiple model families
+- provider-neutral tool calling, streamed where the provider allows
+- sampling settings sent only to providers that take them
+- user-named OpenAI-compatible providers
+- a repetition loop detector and a guard against streams that go quiet
 - token usage tracking utilities
 - strict model discovery from provider APIs (no hardcoded fallback model lists)
+- the message format for relaying requests to another device
 
 ## Supported providers
 
@@ -28,6 +33,22 @@ A Flutter package that exposes a single API over many LLM providers, with:
 | `ApiBackend.bedrock` | AWS Bedrock (Bearer API key or proxy) |
 | `ApiBackend.deepseek` | DeepSeek |
 | `ApiBackend.openaicompatible` | Any OpenAI-compatible endpoint |
+
+### Custom providers
+
+An app can let its users add OpenAI-compatible servers under names of
+their own (a local KoboldCpp, LM Studio or Ollama, a hosted gateway).
+`CustomProvider` holds one (`id`, `name`, optional `baseUrl`); each runs on
+`ApiBackend.openaicompatible`. `CustomProvider.encodeList`/`decodeList`
+store the list as one preferences string, and new ids are random so
+providers added on different devices don't collide. The id `openaicompatible`
+(`CustomProvider.legacyId`) is the single OpenAI-compatible provider of
+earlier versions, so its stored settings keep working.
+
+`ProviderMenu.build(configured:, customs:, selected:)` lists the built-in
+providers and the custom ones for a picker: the popular providers, those
+the user has given a key, the selected one and the custom providers first,
+the rest behind "Show more".
 
 ## Install
 
@@ -91,6 +112,52 @@ await for (final chunk in service.generateTextStream(
 }
 ```
 
+## Sampling
+
+Temperature is passed with each request. The other settings (top P, top K,
+min P, and the repetition, frequency and presence penalties) are a
+`SamplingSettings`, given once to the factory:
+
+```dart
+final service = AiServiceFactory.createService(
+  backend: ApiBackend.openrouter,
+  apiKey: key,
+  sampling: const SamplingSettings(topP: 0.95, minP: 0.05),
+);
+```
+
+A null setting is not sent, so the provider, or a local server, uses its
+own default. The factory keeps only what the backend takes
+(`ApiBackend.samplingParams`): OpenAI, Anthropic and Replicate take none,
+Gemini top P and top K, and OpenRouter, Together, Venice and
+OpenAI-compatible servers all of them. A setting made for one provider is
+therefore never sent to one that would refuse it.
+
+## Prompt caching
+
+`createService(promptCaching: true)` marks Anthropic requests for its
+prompt cache. Other providers that cache (OpenAI, OpenRouter, DeepSeek,
+local servers) do it on their own when the start of the prompt repeats, so
+keeping the start of a conversation stable between requests is what
+matters most.
+
+## Stalled streams and loops
+
+A streamed answer sends its headers at once, so on a poor network a
+connection that goes quiet without closing would otherwise wait forever.
+Streaming services wrap the body with `guardStreamStalls`: it ends with a
+receive timeout when nothing arrives for `streamStartTimeout` (2 minutes,
+for the first bytes) or `streamStallTimeout` (60 seconds, between later
+bytes). Keep-alive comments count as life.
+
+Some models, local ones most of all, fall into repeating the same letter,
+word, sentence or paragraph until the output limit. Feed
+`RepetitionLoopDetector.check` the whole text so far as it grows; it
+returns a `RepetitionLoop` once the end of the text is one piece repeated
+long enough, and `loop.keep(text)` gives the text without the loop, cut
+back to the last finished sentence nearby. Stopping the request is the
+caller's choice.
+
 ## Backend-specific notes
 
 - Azure OpenAI: pass your Azure endpoint as `baseUrl` and use deployment name as `model`.
@@ -121,7 +188,7 @@ The `openaicompatible` backend auto-detects supported formats at runtime.
 ## Tool calling
 
 Tool calls are available through a provider-neutral API. Every backend that
-declares tools streams them by default: `ToolCoordinator` shows text as it
+can stream tool calls (see the table below) does so by default: `ToolCoordinator` shows text as it
 arrives and pieces each call's arguments together from the stream, and if a
 backend refuses the streamed request before any output it retries once without
 streaming. The package validates transport shape and JSON Schema arguments; applications must still
@@ -164,12 +231,16 @@ coordinator pauses and never retries it. Reconcile the operation in the
 application, then continue with its confirmed `ToolResult` through
 `resume(reconciledResults: ...)`.
 
-| Capability | Verified adapters |
-|---|---|
-| Non-streaming calls, parallel calls, named/required selection, continuation | OpenAI-compatible adapters |
-| Non-streaming calls, parallel calls, named/required selection (sent as auto to Fable/Mythos 5.1+ and Opus/Sonnet 5.5+, which reject forced choice), continuation | Anthropic |
-| Streaming tool-call deltas | Not yet supported |
-| Gemini, Bedrock, Replicate native tool protocols | Not advertised |
+| Adapters | Streamed | Parallel | Named/required choice | Continuation |
+|---|---|---|---|---|
+| OpenAI and the OpenAI-compatible adapters (OpenRouter, Azure, Groq, Together, Venice, Mistral, DeepSeek, Grok, Cohere, Hugging Face, custom servers) | yes | yes | yes | yes |
+| Anthropic | yes | yes | yes (sent as auto to Fable/Mythos 5.1+ and Opus/Sonnet 5.5+, which reject forced choice) | yes |
+| Google Gemini | yes | yes | yes | yes |
+| AWS Bedrock (Converse) | no: whole calls only | yes | no: only some models accept it | yes |
+| Replicate | no tools | | | |
+
+Gemini and Bedrock tool calling are written to their documentation but
+have not yet been tried against the live APIs.
 
 Inspect `service.toolCapabilities` before enabling optional features. The
 legacy `supportsTools` getter remains available for existing integrations.
