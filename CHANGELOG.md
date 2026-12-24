@@ -4,6 +4,23 @@ All notable changes to this package will be documented in this file.
 
 ## Unreleased
 
+- A streamed text that the provider stops with an error (OpenRouter's and
+  Gemini's `error` events, Anthropic's `overloaded_error`) fails with
+  `ProviderInterruptedFailure` as a tool turn does; it used to end as if the
+  answer were whole. A Gemini answer whose connection closes early fails the
+  same way.
+- Anthropic: `generateText` reads the answer's text blocks (it threw), and a
+  streamed text reports the whole prompt's tokens and is counted in the
+  token history.
+- Replicate's streamed text keeps the spaces between words and its line
+  breaks.
+- Streams whose `data:` lines have no space after the colon are read.
+- Tool calls: one for a tool without arguments may send none; calls streamed
+  without an `index` stay apart; an id or name sent empty at first is taken
+  when it comes.
+- `RelayHost` passes a whole tool turn's temperature and maximum length on.
+- A thinking format detected in one answer no longer decides how the next is
+  read.
 - `ToolTurn.promptTokens` and `contextTokens` count a turn's whole prompt
   (and prompt plus answer) the same way for every provider. Anthropic's
   `input_tokens` leaves out cache reads and writes while OpenAI's

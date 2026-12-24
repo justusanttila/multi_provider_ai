@@ -383,6 +383,14 @@ class AnthropicService extends BaseStreamingAiService {
 
   @override
   String getChatEndpoint(String model) => '/messages';
+
+  /// An answer comes as content blocks; those that aren't text, such as
+  /// thinking, are left out.
+  @override
+  String readAnswerText(dynamic data) => [
+    for (final block in data['content'] as List)
+      if (block is Map && block['type'] == 'text') block['text'] as String,
+  ].join();
 }
 
 /// Anthropic's `tool_choice`: `any` forces some tool and `tool` forces the

@@ -515,6 +515,7 @@ class GoogleService extends BaseStreamingAiService {
     var usageChunkEmitted = false;
     var wasCancelled = false;
     var finalCompletionTokens = 0;
+    var sawTerminalEvent = false;
 
     try {
       final endpoint = _endpointForModel(model, stream: true);
@@ -555,6 +556,20 @@ class GoogleService extends BaseStreamingAiService {
 
         try {
           final parsed = repairJson(raw);
+          if (parsed is! Map) continue;
+          throwStreamedError(parsed);
+          // The last part of an answer says why it ended; a refused prompt
+          // gets only its feedback.
+          final candidates = parsed['candidates'];
+          if (parsed['promptFeedback'] != null ||
+              candidates is List &&
+                  candidates.any(
+                    (candidate) =>
+                        candidate is Map &&
+                        _stopReason(candidate['finishReason']) != null,
+                  )) {
+            sawTerminalEvent = true;
+          }
 
           final usage = parsed['usageMetadata'];
           if (usage is Map<String, dynamic>) {
@@ -574,10 +589,17 @@ class GoogleService extends BaseStreamingAiService {
             outputBuffer.write(text);
             yield StreamingChunk.text(text);
           }
+        } on ToolFailure {
+          rethrow;
         } catch (e) {
           AppLogger.debug('Skipping malformed Google SSE chunk: $e');
           continue;
         }
+      }
+      if (!sawTerminalEvent && !(cancelToken?.isCancelled ?? false)) {
+        throw const ProviderInterruptedFailure(
+          'The streamed response ended before a terminal event.',
+        );
       }
     } catch (e) {
       if (e is DioException && e.type == DioExceptionType.cancel) {

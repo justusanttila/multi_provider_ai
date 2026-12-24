@@ -460,6 +460,21 @@ void main() {
     expect(ids[0], hasLength(32));
     expect(ids[0], isNot(ids[1]));
   });
+
+  test('a whole tool turn keeps the temperature and length it asked '
+      'for', () async {
+    final streaming = _Streaming();
+    final relay = RelayAiService(_Wire(RelayHost(streaming)));
+    await relay.generateToolTurnWithOptions(
+      MessagesContext([ChatMessage(role: 'user', content: 'Hi')]),
+      model: 'llama3',
+      tools: [_lookUp],
+      temperature: 0.1,
+      maxTokens: 12000,
+    );
+    expect(streaming.temperature, 0.1);
+    expect(streaming.maxTokens, 12000);
+  });
 }
 
 /// A link whose host vanishes after the first chunk.
@@ -530,7 +545,11 @@ class _Streaming extends _Local
     ToolChoice toolChoice = const ToolChoice.auto(),
     double temperature = 0.6,
     int maxTokens = 4096,
-  }) => generateToolTurn(context, model: model, tools: tools);
+  }) {
+    this.temperature = temperature;
+    this.maxTokens = maxTokens;
+    return generateToolTurn(context, model: model, tools: tools);
+  }
 }
 
 class _Capable extends _Local implements ToolCapabilitiesProvider {

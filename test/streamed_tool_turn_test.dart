@@ -575,4 +575,110 @@ void main() {
       expect(assistant['reasoning_content'], 'Look up the weather.');
     },
   );
+
+  test(
+    'a call without arguments may stream none, or an empty string',
+    () async {
+      for (final arguments in [null, '']) {
+        final (turn, _, _) = await _stream(OpenAIService(apiKey: 'k'), [
+          {
+            'choices': [
+              {
+                'delta': {
+                  'tool_calls': [
+                    {
+                      'index': 0,
+                      'id': 'a',
+                      'function': {'name': 'now', 'arguments': ?arguments},
+                    },
+                  ],
+                },
+                'finish_reason': 'tool_calls',
+              },
+            ],
+          },
+          '[DONE]',
+        ]);
+        expect(turn.toolCalls.single.name, 'now');
+        expect(turn.toolCalls.single.arguments, isEmpty);
+
+        final whole = OpenAIService(apiKey: 'k').parseToolTurn({
+          'choices': [
+            {
+              'message': {
+                'tool_calls': [
+                  {
+                    'id': 'a',
+                    'function': {'name': 'now', 'arguments': arguments},
+                  },
+                ],
+              },
+              'finish_reason': 'tool_calls',
+            },
+          ],
+        });
+        expect(whole.toolCalls.single.arguments, isEmpty);
+      }
+    },
+  );
+
+  test('calls streamed without an index stay apart', () async {
+    Map<String, Object?> event(
+      String? id,
+      String? name,
+      String arguments, [
+      String? finish,
+    ]) => {
+      'choices': [
+        {
+          'delta': {
+            'tool_calls': [
+              {
+                'id': ?id,
+                'function': {'name': ?name, 'arguments': arguments},
+              },
+            ],
+          },
+          'finish_reason': finish,
+        },
+      ],
+    };
+    final (turn, _, _) = await _stream(OpenAIService(apiKey: 'k'), [
+      event('a', 'weather', '{"city":'),
+      event(null, null, '"Oslo"}'),
+      event('b', 'weather', '{"city":'),
+      event('', '', '"Turku"}', 'tool_calls'),
+      '[DONE]',
+    ]);
+    expect(
+      [for (final call in turn.toolCalls) (call.id, call.arguments['city'])],
+      [('a', 'Oslo'), ('b', 'Turku')],
+    );
+  });
+
+  test('an id and name sent empty first are taken once they come', () async {
+    Map<String, Object?> event(String id, String name, String arguments) => {
+      'choices': [
+        {
+          'delta': {
+            'tool_calls': [
+              {
+                'index': 0,
+                'id': id,
+                'function': {'name': name, 'arguments': arguments},
+              },
+            ],
+          },
+          'finish_reason': 'tool_calls',
+        },
+      ],
+    };
+    final (turn, _, _) = await _stream(OpenAIService(apiKey: 'k'), [
+      event('', '', ''),
+      event('a', 'now', '{}'),
+      '[DONE]',
+    ]);
+    expect(turn.toolCalls.single.id, 'a');
+    expect(turn.toolCalls.single.name, 'now');
+  });
 }
