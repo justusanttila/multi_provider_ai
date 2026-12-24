@@ -196,6 +196,27 @@ class ReplicateService extends BaseStreamingAiService {
     return output;
   }
 
+  /// The server-sent events in [lines] as (type, data). The model's text is
+  /// the data itself, so only the one space after the colon is dropped, and
+  /// a line break in it comes as another `data` line.
+  static Stream<(String, String)> _events(Stream<String> lines) async* {
+    var type = '';
+    final data = <String>[];
+    await for (final line in lines) {
+      if (line.isEmpty) {
+        if (data.isNotEmpty) yield (type, data.join('\n'));
+        type = '';
+        data.clear();
+      } else if (line.startsWith('event:')) {
+        type = line.substring(6).trim();
+      } else if (line.startsWith('data:')) {
+        final value = line.substring(5);
+        data.add(value.startsWith(' ') ? value.substring(1) : value);
+      }
+    }
+    if (data.isNotEmpty) yield (type, data.join('\n'));
+  }
+
   @override
   Stream<StreamingChunk> generateTextStream(
     AIContextResult context, {
@@ -250,33 +271,13 @@ class ReplicateService extends BaseStreamingAiService {
             .transform(const Utf8Decoder(allowMalformed: true))
             .transform(const LineSplitter());
 
-        String? eventType;
-        await for (final line in lineStream) {
-          if (line.startsWith('event:')) {
-            eventType = line.substring(6).trim();
-            continue;
-          }
-
-          if (!line.startsWith('data:')) {
-            continue;
-          }
-
-          final data = line.substring(5).trim();
-          if (data.isEmpty) {
-            continue;
-          }
-
-          if (eventType == 'output') {
+        await for (final (event, data) in _events(lineStream)) {
+          if (event == 'output' && data.isNotEmpty) {
             outputBuffer.write(data);
             yield StreamingChunk.text(data);
-            continue;
-          }
-
-          if (eventType == 'error') {
+          } else if (event == 'error') {
             throw Exception('Replicate stream error: $data');
-          }
-
-          if (eventType == 'done') {
+          } else if (event == 'done') {
             try {
               final parsed = jsonDecode(data);
               if (parsed is Map<String, dynamic>) {

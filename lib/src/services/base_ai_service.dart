@@ -28,6 +28,10 @@ import './stream_stall_guard.dart';
 abstract class BaseStreamingAiService extends AiService
     implements ToolCapabilitiesProvider, StreamingToolTurns {
   final Dio dio;
+
+  /// The thinking format asked for; [_thinkingParser] moves on from "none"
+  /// to one it detects, for the length of that answer.
+  ThinkingTokenConfig _thinkingConfig;
   ThinkingTokenParser _thinkingParser;
   final StringBuffer _autoDetectProbeBuffer = StringBuffer();
   static const int _autoDetectTailKeep = 32;
@@ -43,7 +47,8 @@ abstract class BaseStreamingAiService extends AiService
   ];
 
   BaseStreamingAiService(this.dio, {ThinkingTokenConfig? thinkingConfig})
-    : _thinkingParser = ThinkingTokenParser(
+    : _thinkingConfig = thinkingConfig ?? ThinkingTokenConfig.none,
+      _thinkingParser = ThinkingTokenParser(
         thinkingConfig ?? ThinkingTokenConfig.none,
       ) {
     dio.options.validateStatus = (status) =>
@@ -87,6 +92,7 @@ abstract class BaseStreamingAiService extends AiService
     SamplingSettings? sampling,
   }) {
     if (thinkingConfig != null) {
+      _thinkingConfig = thinkingConfig;
       _thinkingParser = ThinkingTokenParser(thinkingConfig);
       _autoDetectProbeBuffer.clear();
     }
@@ -97,8 +103,9 @@ abstract class BaseStreamingAiService extends AiService
   ///
   /// This must be called at the start of each new stream and when a stream is
   /// cancelled, otherwise buffered tail bytes can leak into subsequent outputs.
+  /// A thinking format detected in the last answer is looked for afresh.
   void resetStreamingState() {
-    _thinkingParser.reset();
+    _thinkingParser = ThinkingTokenParser(_thinkingConfig);
     _autoDetectProbeBuffer.clear();
     _streamStopTokenCarry = '';
   }
@@ -326,7 +333,13 @@ abstract class BaseStreamingAiService extends AiService
           'Malformed tool call in provider response.',
         );
       final function = raw['function'] as Map;
-      final rawArguments = function['arguments'];
+      var rawArguments = function['arguments'];
+      // Some servers send no JSON for a tool that takes no arguments.
+      if ((rawArguments == null ||
+              rawArguments is String && rawArguments.trim().isEmpty) &&
+          choice['finish_reason'] != 'length') {
+        rawArguments = '{}';
+      }
       if (rawArguments is! String ||
           utf8.encode(rawArguments).length > maxToolArgumentBytes)
         throw const MalformedToolArgumentsFailure(
@@ -668,20 +681,22 @@ abstract class BaseStreamingAiService extends AiService
       final call = entry.value;
       final id = call.id;
       final name = call.name;
-      final encodedArguments = call.arguments.toString();
+      var encodedArguments = call.arguments.toString();
       if (id == null || name == null) {
         throw MalformedProviderResponseFailure(
           'A streamed tool call ended before it was complete.',
           context: argumentsContext(name, encodedArguments),
         );
       }
-      if (encodedArguments.isEmpty) {
-        throw MalformedToolArgumentsFailure(
-          truncated
-              ? 'The response hit the output token limit before the $name arguments were written.'
-              : 'The $name tool call had no arguments.',
-          context: argumentsContext(name, encodedArguments),
-        );
+      if (encodedArguments.trim().isEmpty) {
+        if (truncated) {
+          throw MalformedToolArgumentsFailure(
+            'The response hit the output token limit before the $name arguments were written.',
+            context: argumentsContext(name, encodedArguments),
+          );
+        }
+        // Some servers send no JSON for a tool that takes no arguments.
+        encodedArguments = '{}';
       }
       if (utf8.encode(encodedArguments).length > maxToolArgumentBytes) {
         throw const MalformedToolArgumentsFailure(
@@ -730,6 +745,21 @@ abstract class BaseStreamingAiService extends AiService
     );
   }
 
+  /// Throws a [ProviderInterruptedFailure] when [event] of a stream carries
+  /// an `error`, as OpenRouter, Anthropic and Gemini send one when the
+  /// provider gives up after the answer began.
+  @protected
+  void throwStreamedError(Map<dynamic, dynamic> event) {
+    final error = event['error'];
+    if (error == null) return;
+    final message = error is Map
+        ? (error['message'] ?? error['code'] ?? 'unknown error').toString()
+        : error.toString();
+    throw ProviderInterruptedFailure(
+      'The provider stopped the stream: $message',
+    );
+  }
+
   /// Reads one decoded SSE event of a streamed tool turn into [turn],
   /// passing text and thinking on through [sink]. This reads OpenAI's
   /// `choices[0].delta` format; a backend whose stream looks different
@@ -755,15 +785,7 @@ abstract class BaseStreamingAiService extends AiService
     if (choices is! List || choices.isEmpty || choices.first is! Map) {
       // OpenRouter and other OpenAI-style servers send a provider error
       // mid-stream as an event with only an `error` field.
-      final error = event['error'];
-      if (error != null) {
-        final message = error is Map
-            ? (error['message'] ?? error['code'] ?? 'unknown error').toString()
-            : error.toString();
-        throw ProviderInterruptedFailure(
-          'The provider stopped the stream: $message',
-        );
-      }
+      throwStreamedError(event);
       return;
     }
     turn.sawPayload = true;
@@ -793,18 +815,24 @@ abstract class BaseStreamingAiService extends AiService
           'A streamed tool call is malformed.',
         );
       }
-      final index = rawCall['index'] is int
-          ? rawCall['index'] as int
-          : position;
-      final call = turn.call(index);
       final id = rawCall['id'];
+      final index = switch (rawCall['index']) {
+        final int index => index,
+        _ => turn._unnumberedIndex(
+          id is String ? id : '',
+          position: position,
+          alone: rawCalls.length == 1,
+        ),
+      };
+      final call = turn.call(index);
       if (id != null) {
         if (id is! String) {
           throw const MalformedProviderResponseFailure(
             'A streamed tool-call ID must be text.',
           );
         }
-        call.id ??= id;
+        // Sent empty at first by some servers.
+        if (call.id?.isEmpty ?? true) call.id = id;
       }
       final function = rawCall['function'];
       if (function == null) continue;
@@ -820,7 +848,7 @@ abstract class BaseStreamingAiService extends AiService
             'A streamed tool-call name must be text.',
           );
         }
-        call.name ??= name;
+        if (call.name?.isEmpty ?? true) call.name = name;
       }
       final arguments = function['arguments'];
       if (arguments != null) {
@@ -859,14 +887,22 @@ abstract class BaseStreamingAiService extends AiService
       () => dio.post(endpoint, data: payload, cancelToken: cancelToken),
     );
 
-    final choices = response.data['choices'] as List;
-    final output = choices.first['message']['content'] as String? ?? '';
-    final sanitizedOutput = _stripSpecialEndTokens(output);
+    final sanitizedOutput = _stripSpecialEndTokens(
+      readAnswerText(response.data),
+    );
     final outTokens = countTokens(sanitizedOutput);
 
     await TokenHistoryService.addCall(inTokens, outTokens, type);
 
     return sanitizedOutput;
+  }
+
+  /// The text of a whole answer to [generateText], in the OpenAI format
+  /// unless a backend overrides it.
+  @protected
+  String readAnswerText(dynamic data) {
+    final choices = data['choices'] as List;
+    return _extractContentText(choices.first['message']['content']);
   }
 
   @override
@@ -960,6 +996,9 @@ abstract class BaseStreamingAiService extends AiService
         .transform(utf8.decoder);
     var sawSsePayload = false;
     var sawTerminalEvent = false;
+    // Anthropic counts the prompt in its first event and the answer in its
+    // last; they are passed on together.
+    int? startPromptTokens;
 
     try {
       await for (final chunk in stringStream.transform(const LineSplitter())) {
@@ -967,8 +1006,8 @@ abstract class BaseStreamingAiService extends AiService
         if (chunk.trim().isEmpty) continue;
 
         // Handle SSE data lines
-        if (chunk.startsWith('data: ')) {
-          final data = chunk.substring(6).trim();
+        if (chunk.startsWith('data:')) {
+          final data = chunk.substring(5).trim();
 
           // Check for stream completion
           if (data == '[DONE]') {
@@ -1005,9 +1044,16 @@ abstract class BaseStreamingAiService extends AiService
             }
             sawSsePayload = true;
 
+            throwStreamedError(json);
+
             final choices = json['choices'];
             if (choices is List && choices.isNotEmpty && choices.first is Map) {
               final finishReason = (choices.first as Map)['finish_reason'];
+              if (finishReason == 'error') {
+                throw const ProviderInterruptedFailure(
+                  'The provider ended the answer with an error.',
+                );
+              }
               if (finishReason is String &&
                   finishReason.isNotEmpty &&
                   finishReason != 'null') {
@@ -1016,10 +1062,19 @@ abstract class BaseStreamingAiService extends AiService
             }
             if (json['type'] == 'message_stop') sawTerminalEvent = true;
 
+            if (json['type'] == 'message_start') {
+              final message = json['message'];
+              final usage = message is Map ? message['usage'] : null;
+              if (usage is Map) {
+                startPromptTokens = _wholePromptTokens(usage);
+              }
+            }
+
             // Check for usage information first (sent at end of stream)
             final usage = json['usage'];
             if (usage != null && usage is Map<String, dynamic>) {
               final promptTokens =
+                  startPromptTokens ??
                   (usage['prompt_tokens'] as int?) ??
                   (usage['input_tokens'] as int?);
               final completionTokens =
@@ -1037,6 +1092,7 @@ abstract class BaseStreamingAiService extends AiService
             // Try Anthropic-style parsing first (structured events)
             final anthropicResult = _tryParseAnthropicStyle(json);
             if (anthropicResult != null) {
+              outputBuffer.write(anthropicResult.textContent ?? '');
               final sanitized = _sanitizeChunk(anthropicResult, flush: false);
               if (sanitized != null) {
                 yield sanitized;
@@ -1075,6 +1131,8 @@ abstract class BaseStreamingAiService extends AiService
                 }
               }
             }
+          } on ToolFailure {
+            rethrow;
           } catch (e) {
             // Only log as malformed if this chunk doesn't contain usage information
             // Usage-only chunks are valid even with empty choices
@@ -1312,6 +1370,24 @@ class ToolStreamTurn {
   StreamedToolCall call(int index) =>
       _calls.putIfAbsent(index, StreamedToolCall._);
 
+  /// Where a piece of a call sent without its `index` belongs: with the
+  /// call of the same [id], a new call when the id is new, and without one
+  /// the last call, or, when it is not [alone] in its event, the call at its
+  /// [position] there.
+  int _unnumberedIndex(
+    String id, {
+    required int position,
+    required bool alone,
+  }) {
+    if (_calls.isEmpty) return position;
+    final last = _calls.keys.reduce((a, b) => a > b ? a : b);
+    if (id.isEmpty) return alone ? last : position;
+    for (final MapEntry(:key, :value) in _calls.entries) {
+      if (value.id == id) return key;
+    }
+    return (_calls[last]!.id ?? '').isEmpty ? last : last + 1;
+  }
+
   /// The tool call at [index], if one has started there.
   StreamedToolCall? callAt(int index) => _calls[index];
 
@@ -1387,6 +1463,16 @@ int? _cachedPromptTokens(Map<dynamic, dynamic> usage) {
     return (details['cached_tokens'] as num).toInt();
   }
   return null;
+}
+
+/// The whole prompt by Anthropic's count, which leaves out what was read
+/// from the cache or written to it.
+int? _wholePromptTokens(Map<dynamic, dynamic> usage) {
+  final input = _usageToken(usage, const ['input_tokens']);
+  if (input == null) return null;
+  return input +
+      (_usageToken(usage, const ['cache_read_input_tokens']) ?? 0) +
+      (_usageToken(usage, const ['cache_creation_input_tokens']) ?? 0);
 }
 
 int? _usageToken(Map<dynamic, dynamic> usage, List<String> keys) {

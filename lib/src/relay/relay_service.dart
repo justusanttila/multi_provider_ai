@@ -379,16 +379,24 @@ class RelayHost {
         }
         yield RelayDone(request.id);
       case RelayRequestKind.toolTurn:
-        yield RelayTurn(
-          request.id,
-          await local.generateToolTurn(
+        yield RelayTurn(request.id, switch (local) {
+          final StreamingToolTurns local =>
+            await local.generateToolTurnWithOptions(
+              request.context,
+              model: request.model,
+              tools: request.tools,
+              temperature: request.temperature,
+              maxTokens: request.maxTokens,
+              cancelToken: cancelToken,
+            ),
+          _ => await local.generateToolTurn(
             request.context,
             model: request.model,
             tools: request.tools,
             cancelToken: cancelToken,
             type: request.type,
           ),
-        );
+        });
       case RelayRequestKind.toolTurnStream:
         yield* _streamTurn(request, cancelToken);
       case RelayRequestKind.models:
