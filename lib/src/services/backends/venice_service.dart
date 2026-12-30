@@ -3,6 +3,7 @@ import 'package:dio/dio.dart';
 import '../base_ai_service.dart';
 import '../../models/chat_message.dart';
 import '../../constants/api_config.dart';
+import '../../models/model_price.dart';
 import '../shared/backend_config.dart';
 import '../shared/request_builder.dart';
 import '../shared/thinking_fields.dart';
@@ -27,6 +28,10 @@ class VeniceService extends BaseStreamingAiService {
           ),
         ),
       );
+
+  @override
+  Future<void> readModelPrices(List<dynamic> models) =>
+      ModelPrices.readList(ApiBackend.venice, models, ModelPrice.fromVenice);
 
   @override
   Map<String, dynamic> buildRequestPayload({

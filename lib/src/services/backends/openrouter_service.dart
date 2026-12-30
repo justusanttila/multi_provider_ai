@@ -3,6 +3,7 @@ import 'package:dio/dio.dart';
 import '../base_ai_service.dart';
 import '../../models/chat_message.dart';
 import '../../constants/api_config.dart';
+import '../../models/model_price.dart';
 import '../../utils/error_messages.dart';
 import '../shared/backend_config.dart';
 import '../shared/request_builder.dart';
@@ -60,6 +61,11 @@ class OpenRouterService extends BaseStreamingAiService {
     if (response.statusCode == 200) {
       final data = response.data['data'] as List;
       final models = data.map((m) => m['id'] as String).toList();
+      await ModelPrices.readList(
+        ApiBackend.openrouter,
+        data,
+        ModelPrice.fromOpenRouter,
+      );
       return models;
     }
     throw Exception(ErrorMessages.modelsFetchFailed);

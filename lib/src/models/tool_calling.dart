@@ -215,6 +215,7 @@ class ToolTurn {
     this.cacheReadInputTokens,
     this.cacheCreationInputTokens,
     this.cacheCountedInInput = true,
+    this.cost,
   }) : text = text,
        toolCalls = List.unmodifiable(List<ToolCall>.from(toolCalls)),
        thinkingBlocks = List.unmodifiable(thinkingBlocks);
@@ -247,6 +248,10 @@ class ToolTurn {
   /// Gemini; false for Anthropic, whose `input_tokens` leaves out the
   /// cache reads and writes.
   final bool cacheCountedInInput;
+
+  /// What the provider charged for this turn, in US dollars, when it says
+  /// (OpenRouter and Venice).
+  final double? cost;
 
   /// Every token of the prompt the model read, cached or not, the same way
   /// for every provider. Null when the provider did not report usage.
@@ -281,6 +286,7 @@ class ToolTurn {
     if (cacheCreationInputTokens != null)
       'cacheCreationInputTokens': cacheCreationInputTokens,
     if (!cacheCountedInInput) 'cacheCountedInInput': false,
+    if (cost != null) 'cost': cost,
   };
 
   factory ToolTurn.fromJson(Map<String, dynamic> json) {
@@ -295,7 +301,8 @@ class ToolTurn {
         (json['cacheReadInputTokens'] != null &&
             json['cacheReadInputTokens'] is! num) ||
         (json['cacheCreationInputTokens'] != null &&
-            json['cacheCreationInputTokens'] is! num))
+            json['cacheCreationInputTokens'] is! num) ||
+        (json['cost'] != null && json['cost'] is! num))
       throw ToolFormatException('Malformed tool turn.');
     return ToolTurn(
       text: json['text'] as String? ?? '',
@@ -313,6 +320,7 @@ class ToolTurn {
       cacheCreationInputTokens: (json['cacheCreationInputTokens'] as num?)
           ?.toInt(),
       cacheCountedInInput: json['cacheCountedInInput'] != false,
+      cost: (json['cost'] as num?)?.toDouble(),
     );
   }
 
@@ -326,6 +334,7 @@ class ToolTurn {
       cacheReadInputTokens == other.cacheReadInputTokens &&
       cacheCreationInputTokens == other.cacheCreationInputTokens &&
       cacheCountedInInput == other.cacheCountedInInput &&
+      cost == other.cost &&
       _jsonEquals(toolCalls, other.toolCalls);
 
   @override
@@ -336,6 +345,7 @@ class ToolTurn {
     outputTokens,
     cacheReadInputTokens,
     cacheCreationInputTokens,
+    cost,
     Object.hashAll(toolCalls),
   );
 }

@@ -199,6 +199,7 @@ sealed class RelayEvent {
         'usage' => StreamingChunk.usage(
           promptTokens: (json['promptTokens'] as num?)?.toInt(),
           completionTokens: (json['completionTokens'] as num?)?.toInt(),
+          cost: (json['cost'] as num?)?.toDouble(),
         ),
         _ => throw const FormatException('Unknown chunk type'),
       };
@@ -222,6 +223,7 @@ final class RelayChunk extends RelayEvent {
       'promptTokens': chunk.usageInfo!.promptTokens,
     if (chunk.usageInfo?.completionTokens != null)
       'completionTokens': chunk.usageInfo!.completionTokens,
+    if (chunk.usageInfo?.cost != null) 'cost': chunk.usageInfo!.cost,
   };
 }
 

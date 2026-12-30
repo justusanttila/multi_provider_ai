@@ -4,6 +4,11 @@ All notable changes to this package will be documented in this file.
 
 ## Unreleased
 
+- Prices: fetching the models of OpenRouter or Venice also fills
+  `ModelPrices`, where an app looks up what a model costs per million tokens.
+  `ModelPrices.load()` brings them back after a restart.
+- What an answer cost: `ToolTurn.cost`, `UsageInfo.cost` and `TokenCall.cost`,
+  in US dollars, as OpenRouter and Venice report it. Null for the others.
 - `SamplingSettings.thinking`: how much a model thinks (`ThinkingLevel`), sent
   in the shape each provider asks for. `ApiBackend.thinkingLevels` says which
   levels to offer.

@@ -1,4 +1,5 @@
 import 'dart:convert';
+
 // Shared preferences in a Flutter app; memory in plain Dart, which has no
 // plugins.
 import 'token_history_store.dart'
@@ -15,12 +16,18 @@ class TokenCall {
   /// (such as a context breakdown) can be matched exactly.
   final String? ref;
 
+  /// What the provider charged, in US dollars, when it said. A call that
+  /// was stopped, or made of several requests of which one was, may have
+  /// cost more.
+  final double? cost;
+
   TokenCall({
     required this.timestamp,
     required this.inTokens,
     required this.outTokens,
     required this.type,
     this.ref,
+    this.cost,
   });
 
   Map<String, dynamic> toJson() => {
@@ -31,6 +38,7 @@ class TokenCall {
     'outTokensApproximated': outTokens.isApproximation,
     'type': type,
     if (ref != null) 'ref': ref,
+    if (cost != null) 'cost': cost,
   };
 
   factory TokenCall.fromJson(Map<String, dynamic> json) => TokenCall(
@@ -45,6 +53,7 @@ class TokenCall {
     ),
     type: json['type'] ?? 'unknown', // Fallback for old entries
     ref: json['ref'] as String?,
+    cost: (json['cost'] as num?)?.toDouble(),
   );
 }
 
@@ -57,6 +66,7 @@ class TokenHistoryService {
     TokenCount outTokens,
     String type, {
     String? ref,
+    double? cost,
   }) async {
     final historyJson = await readTokenHistory(_key) ?? '[]';
     final history = (jsonDecode(historyJson) as List)
@@ -70,6 +80,7 @@ class TokenHistoryService {
         outTokens: outTokens,
         type: type,
         ref: ref,
+        cost: cost,
       ),
     );
 

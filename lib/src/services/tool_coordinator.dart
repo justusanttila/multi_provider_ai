@@ -15,8 +15,10 @@ import 'tool_validation.dart';
 
 enum ToolExecutionPolicy { readOnlyAutomatic, requiresApproval, disabled }
 
-typedef ToolCallHandler =
-    Future<ToolResult> Function(ToolCall call, {CancelToken? cancelToken});
+typedef ToolCallHandler = Future<ToolResult> Function(
+  ToolCall call, {
+  CancelToken? cancelToken,
+});
 
 class RegisteredTool {
   const RegisteredTool({
@@ -513,6 +515,7 @@ class ToolCoordinator {
         total.output,
         type,
         ref: historyRef,
+        cost: total.cost,
       );
     } catch (_) {
       // Bookkeeping must never change how a run ends.
@@ -599,6 +602,7 @@ class ToolCoordinator {
           reportedInput: completed.inputTokens,
           reportedOutput: completed.outputTokens,
           estimatedOutput: () => _estimateTurnTokens(completed, model),
+          cost: completed.cost,
         );
       }
       if (generated.invalidArguments case final failure?) {
@@ -1304,6 +1308,7 @@ class _BatchExecution {
 class _UsageTally {
   int _input = 0;
   int _output = 0;
+  double? _cost;
   bool _approximate = false;
   bool _any = false;
   TokenCount? _pending;
@@ -1322,7 +1327,9 @@ class _UsageTally {
     required int? reportedInput,
     required int? reportedOutput,
     required TokenCount Function() estimatedOutput,
+    double? cost,
   }) {
+    if (cost != null) _cost = (_cost ?? 0) + cost;
     final estimate = _pending;
     _pending = null;
     _streamed.clear();
@@ -1355,12 +1362,13 @@ class _UsageTally {
     }
   }
 
-  ({TokenCount input, TokenCount output})? total() {
+  ({TokenCount input, TokenCount output, double? cost})? total() {
     if (!_any) return null;
     _flushPending();
     return (
       input: TokenCount(_input, _approximate),
       output: TokenCount(_output, _approximate),
+      cost: _cost,
     );
   }
 }
