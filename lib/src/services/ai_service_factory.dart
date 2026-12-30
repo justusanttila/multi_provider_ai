@@ -59,7 +59,8 @@ class AiServiceFactory {
   ///
   /// Pass [thinkingConfig] to override the service's parser config after
   /// construction. Of [sampling], only what [backend] takes
-  /// ([ApiBackend.samplingParams]) goes into its requests.
+  /// ([ApiBackend.samplingParams], [ApiBackend.thinkingLevels]) goes into its
+  /// requests.
   static AiService createService({
     required ApiBackend backend,
     String? apiKey,
@@ -86,7 +87,12 @@ class AiServiceFactory {
     );
     final service = _configured(raw, thinkingConfig);
     if (service is BaseStreamingAiService) {
-      service.applyConfig(sampling: sampling.only(backend.samplingParams));
+      service.applyConfig(
+        sampling: sampling.only(
+          backend.samplingParams,
+          thinkingLevels: backend.thinkingLevels,
+        ),
+      );
     }
     return service;
   }

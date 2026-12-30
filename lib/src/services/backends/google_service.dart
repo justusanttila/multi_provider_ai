@@ -1,6 +1,8 @@
 import 'dart:convert';
+
 import 'package:dio/dio.dart';
 import 'package:json_repair_flutter/json_repair_flutter.dart';
+
 import '../base_ai_service.dart';
 import '../model_fetch_exception.dart';
 import '../../models/ai_context_result.dart';
@@ -9,6 +11,7 @@ import '../../models/tool_calling.dart';
 import '../../constants/api_config.dart';
 import '../../constants/message_roles.dart';
 import '../shared/backend_config.dart';
+import '../shared/thinking_fields.dart';
 import '../streaming_chunk.dart';
 import '../tool_capabilities.dart';
 import '../tool_failures.dart';
@@ -142,6 +145,7 @@ class GoogleService extends BaseStreamingAiService {
         'topP': ?sampling.topP,
         'topK': ?sampling.topK,
         'maxOutputTokens': maxTokens,
+        ...ThinkingFields.gemini(sampling.thinking, model),
       },
     };
 
@@ -195,6 +199,7 @@ class GoogleService extends BaseStreamingAiService {
         'topP': ?sampling.topP,
         'topK': ?sampling.topK,
         'maxOutputTokens': maxTokens,
+        ...ThinkingFields.gemini(sampling.thinking, model),
       },
       'tools': [
         {

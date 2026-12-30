@@ -133,6 +133,13 @@ Gemini top P and top K, and OpenRouter, Together, Venice and
 OpenAI-compatible servers all of them. A setting made for one provider is
 therefore never sent to one that would refuse it.
 
+`SamplingSettings.thinking` says how much a reasoning model thinks
+(`ThinkingLevel`: off, low, medium, high, max). Each provider names it in its
+own way (`ThinkingFields`), and `ApiBackend.thinkingLevels` lists the levels
+it takes. That is the provider's list: a single model may take fewer and
+answer with an error, so say so beside the control. Bedrock, Cohere, Hugging
+Face and Replicate have no such setting here.
+
 ## Prompt caching
 
 `createService(promptCaching: true)` marks Anthropic requests for its

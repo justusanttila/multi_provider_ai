@@ -10,6 +10,20 @@ enum SamplingParam {
   presencePenalty,
 }
 
+/// How much a model thinks before it answers. Left out, the provider
+/// chooses, which for many reasoning models is already [high].
+enum ThinkingLevel {
+  off('Off'),
+  low('Low'),
+  medium('Medium'),
+  high('High'),
+  max('Max');
+
+  const ThinkingLevel(this.label);
+
+  final String label;
+}
+
 /// The sampling settings sent with every request besides temperature, which
 /// each request still chooses itself (summaries ask for 0.0).
 ///
@@ -25,6 +39,7 @@ class SamplingSettings {
     this.repetitionPenalty,
     this.frequencyPenalty,
     this.presencePenalty,
+    this.thinking,
   });
 
   static const none = SamplingSettings();
@@ -35,6 +50,11 @@ class SamplingSettings {
   final double? repetitionPenalty;
   final double? frequencyPenalty;
   final double? presencePenalty;
+
+  /// How much the model thinks, sent in the shape each provider asks for.
+  /// Which levels a provider takes is [ApiBackend.thinkingLevels]; a model
+  /// may take fewer of them, or none, and then refuses the request.
+  final ThinkingLevel? thinking;
 
   bool get isEmpty => this == none;
 
@@ -64,11 +84,30 @@ class SamplingSettings {
         presencePenalty: param == SamplingParam.presencePenalty
             ? value?.toDouble()
             : presencePenalty,
+        thinking: thinking,
       );
 
-  /// Only the settings in [params]; the rest are left to the provider.
-  SamplingSettings only(Set<SamplingParam> params) {
-    var kept = none;
+  /// These settings with [level] of thinking; null leaves it to the provider
+  /// again.
+  SamplingSettings withThinking(ThinkingLevel? level) => SamplingSettings(
+    topP: topP,
+    topK: topK,
+    minP: minP,
+    repetitionPenalty: repetitionPenalty,
+    frequencyPenalty: frequencyPenalty,
+    presencePenalty: presencePenalty,
+    thinking: level,
+  );
+
+  /// Only the settings in [params], and the thinking level when it is one of
+  /// [thinkingLevels]; the rest are left to the provider.
+  SamplingSettings only(
+    Set<SamplingParam> params, {
+    Set<ThinkingLevel> thinkingLevels = const {},
+  }) {
+    var kept = thinkingLevels.contains(thinking)
+        ? none.withThinking(thinking)
+        : none;
     for (final param in params) {
       kept = kept.withValue(param, this[param]);
     }
@@ -94,6 +133,7 @@ class SamplingSettings {
     'repetitionPenalty': ?repetitionPenalty,
     'frequencyPenalty': ?frequencyPenalty,
     'presencePenalty': ?presencePenalty,
+    'thinking': ?thinking?.name,
   };
 
   /// Reads [toJson]'s output; anything unreadable is left to the provider.
@@ -109,6 +149,7 @@ class SamplingSettings {
       repetitionPenalty: number('repetitionPenalty'),
       frequencyPenalty: number('frequencyPenalty'),
       presencePenalty: number('presencePenalty'),
+      thinking: ThinkingLevel.values.asNameMap()[json['thinking']],
     );
   }
 
@@ -120,7 +161,8 @@ class SamplingSettings {
       other.minP == minP &&
       other.repetitionPenalty == repetitionPenalty &&
       other.frequencyPenalty == frequencyPenalty &&
-      other.presencePenalty == presencePenalty;
+      other.presencePenalty == presencePenalty &&
+      other.thinking == thinking;
 
   @override
   int get hashCode => Object.hash(
@@ -130,6 +172,7 @@ class SamplingSettings {
     repetitionPenalty,
     frequencyPenalty,
     presencePenalty,
+    thinking,
   );
 
   @override
