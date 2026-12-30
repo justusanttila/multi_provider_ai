@@ -407,6 +407,7 @@ abstract class BaseStreamingAiService extends AiService
           ? _usageToken(usage, const ['completion_tokens', 'output_tokens'])
           : null,
       cacheReadInputTokens: usage is Map ? _cachedPromptTokens(usage) : null,
+      cost: answerCost(data),
     );
   }
 
@@ -607,7 +608,7 @@ abstract class BaseStreamingAiService extends AiService
       // The socket closed or reset while the answer streamed in.
       throw ProviderInterruptedFailure(
         'The connection dropped while the answer streamed: $e',
-        context: _outputTokenContext(turn.outputTokens),
+        context: _spentContext(turn),
       );
     }
     await for (final pending in _flushAutoDetectProbe(text)) {
@@ -654,13 +655,13 @@ abstract class BaseStreamingAiService extends AiService
     if (!turn.ended && (stopReason == null || stopReason.isEmpty)) {
       throw ProviderInterruptedFailure(
         'The streamed tool response ended before a terminal event.',
-        context: _outputTokenContext(outputTokens),
+        context: _spentContext(turn),
       );
     }
     if (stopReason == 'error') {
       throw ProviderInterruptedFailure(
         'The provider ended the answer with an error.',
-        context: _outputTokenContext(outputTokens),
+        context: _spentContext(turn),
       );
     }
     // A `length` stop (`max_tokens` on Anthropic) cuts the arguments
@@ -671,6 +672,7 @@ abstract class BaseStreamingAiService extends AiService
       'tool': name ?? 'unknown',
       'stopReason': stopReason ?? 'not reported',
       'outputTokens': outputTokens?.toString() ?? 'not reported',
+      if (turn.cost != null) 'cost': '${turn.cost}',
       'argumentChars': '${encoded.length}',
       'arguments': _clipArguments(encoded),
     };
@@ -742,6 +744,7 @@ abstract class BaseStreamingAiService extends AiService
       cacheReadInputTokens: turn.cacheReadInputTokens,
       cacheCreationInputTokens: turn.cacheCreationInputTokens,
       cacheCountedInInput: turn.cacheCountedInInput,
+      cost: turn.cost,
     );
   }
 
@@ -770,6 +773,7 @@ abstract class BaseStreamingAiService extends AiService
     ToolStreamTurn turn,
     ToolStreamSink sink,
   ) async {
+    turn.cost = answerCost(event) ?? turn.cost;
     final usage = event['usage'];
     if (usage is Map) {
       turn.inputTokens =
@@ -892,7 +896,12 @@ abstract class BaseStreamingAiService extends AiService
     );
     final outTokens = countTokens(sanitizedOutput);
 
-    await TokenHistoryService.addCall(inTokens, outTokens, type);
+    await TokenHistoryService.addCall(
+      inTokens,
+      outTokens,
+      type,
+      cost: answerCost(response.data),
+    );
 
     return sanitizedOutput;
   }
@@ -919,6 +928,7 @@ abstract class BaseStreamingAiService extends AiService
     final inTokens = countContextTokens(context);
     StringBuffer outputBuffer = StringBuffer();
     var usageChunkEmitted = false;
+    double? cost;
     var wasCancelled = false;
     var finalCompletionTokens = 0;
 
@@ -954,7 +964,10 @@ abstract class BaseStreamingAiService extends AiService
           usageChunkEmitted =
               (promptTokens != null || completionTokens != null);
         },
-      );
+      ).map((chunk) {
+        cost = chunk.usageInfo?.cost ?? cost;
+        return chunk;
+      });
     } catch (e) {
       if (e is DioException && e.type == DioExceptionType.cancel) {
         // Request was cancelled, log partial output
@@ -973,7 +986,7 @@ abstract class BaseStreamingAiService extends AiService
 
       finalCompletionTokens = outTokens.tokens;
 
-      await TokenHistoryService.addCall(inTokens, outTokens, type);
+      await TokenHistoryService.addCall(inTokens, outTokens, type, cost: cost);
     }
 
     if (!wasCancelled && !usageChunkEmitted) {
@@ -1085,6 +1098,7 @@ abstract class BaseStreamingAiService extends AiService
                 yield StreamingChunk.usage(
                   promptTokens: promptTokens,
                   completionTokens: completionTokens,
+                  cost: answerCost(json),
                 );
               }
             }
@@ -1294,11 +1308,17 @@ abstract class BaseStreamingAiService extends AiService
     if (response.statusCode == 200) {
       final data = response.data['data'] as List;
       final models = data.map((m) => m['id'] as String).toList();
+      await readModelPrices(data);
       return models;
     }
     // This should not be reached due to DioException handling in retryWithBackoff
     throw Exception(ErrorMessages.modelsFetchFailed);
   }
+
+  /// Reads the prices in a fetched model list into [ModelPrices], for a
+  /// provider that sends them.
+  @protected
+  Future<void> readModelPrices(List<dynamic> models) async {}
 
   /// Extract textual content from delta formats (string or list of parts)
   String _extractContentText(dynamic content) {
@@ -1335,6 +1355,9 @@ class ToolStreamTurn {
   int? outputTokens;
   int? cacheReadInputTokens;
   int? cacheCreationInputTokens;
+
+  /// See [ToolTurn.cost].
+  double? cost;
 
   /// See [ToolTurn.cacheCountedInInput]; a backend whose input count
   /// leaves the cache out sets this to false.
@@ -1492,6 +1515,35 @@ String _clipArguments(String arguments, {int keep = 4000}) =>
           '\n… ${arguments.length - keep * 2} chars omitted …\n'
           '${arguments.substring(arguments.length - keep)}';
 
-Map<String, String> _outputTokenContext(int? outputTokens) => {
-  if (outputTokens != null) 'outputTokens': '$outputTokens',
+/// What a turn that failed had used, for whoever adds it up.
+Map<String, String> _spentContext(ToolStreamTurn turn) => {
+  if (turn.outputTokens != null) 'outputTokens': '${turn.outputTokens}',
+  if (turn.cost != null) 'cost': '${turn.cost}',
 };
+
+/// What the provider charged for an answer, in US dollars, read from the
+/// answer or from the event of a stream that ends it. Null when it doesn't
+/// say.
+///
+/// OpenRouter puts it in `usage.cost`. With the user's own provider key that
+/// is only OpenRouter's fee, and the provider's bill is added to it. Venice
+/// puts it beside `usage`, split into dollars and its own DIEM credits, one
+/// of which is worth a dollar.
+double? answerCost(dynamic data) {
+  if (data is! Map) return null;
+  if (data['cost'] case final Map cost) {
+    final usd = cost['usd'];
+    final diem = cost['diem'];
+    if (usd is! num && diem is! num) return null;
+    return (usd is num ? usd.toDouble() : 0) +
+        (diem is num ? diem.toDouble() : 0);
+  }
+  final usage = data['usage'];
+  if (usage is! Map || usage['cost'] is! num) return null;
+  final cost = (usage['cost'] as num).toDouble();
+  final details = usage['cost_details'];
+  final upstream = details is Map ? details['upstream_inference_cost'] : null;
+  return usage['is_byok'] == true && upstream is num
+      ? cost + upstream.toDouble()
+      : cost;
+}

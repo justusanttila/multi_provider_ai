@@ -10,6 +10,7 @@ A Flutter package that exposes a single API over many LLM providers, with:
 - user-named OpenAI-compatible providers
 - a repetition loop detector and a guard against streams that go quiet
 - token usage tracking utilities
+- model prices, and what each answer cost, where the provider says (OpenRouter and Venice)
 - strict model discovery from provider APIs (no hardcoded fallback model lists)
 - the message format for relaying requests to another device
 
@@ -178,6 +179,21 @@ caller's choice.
 ## Model fetching behavior
 
 `fetchModels()` relies on provider APIs and returns an error when models cannot be fetched. The package does not ship fallback model lists for providers that support model discovery endpoints.
+
+## Prices and costs
+
+OpenRouter and Venice send their prices with the model list. Fetching the
+models keeps them, and `ModelPrices.of(backend, model)` gives a model's
+`ModelPrice` in US dollars per million tokens (`inputText` and `outputText`
+write it out). They are stored on the device: an app that keeps the model list
+over a restart calls `ModelPrices.load()` to have the prices too.
+
+The same two report what each answer cost: `ToolTurn.cost`, and
+`UsageInfo.cost` in the last chunk of a streamed text. That is what was
+charged, cached input and prices that change with the hour included, so add
+those up rather than multiplying tokens by a price. It is null when the
+provider doesn't say, and when an answer was stopped before it ended.
+`formatUsd` writes an amount out.
 
 ## Thinking-token parsing
 

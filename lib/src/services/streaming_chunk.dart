@@ -6,7 +6,11 @@ class UsageInfo {
   final int? promptTokens;
   final int? completionTokens;
 
-  const UsageInfo({this.promptTokens, this.completionTokens});
+  /// What the provider charged for the answer, in US dollars, when it says
+  /// (OpenRouter and Venice).
+  final double? cost;
+
+  const UsageInfo({this.promptTokens, this.completionTokens, this.cost});
 }
 
 /// A chunk of streaming content that can be either text, thinking, or usage info
@@ -32,12 +36,16 @@ class StreamingChunk {
       StreamingChunk(thinkingContent: content, type: ChunkType.thinking);
 
   /// Create a usage chunk
-  factory StreamingChunk.usage({int? promptTokens, int? completionTokens}) =>
-      StreamingChunk(
-        usageInfo: UsageInfo(
-          promptTokens: promptTokens,
-          completionTokens: completionTokens,
-        ),
-        type: ChunkType.usage,
-      );
+  factory StreamingChunk.usage({
+    int? promptTokens,
+    int? completionTokens,
+    double? cost,
+  }) => StreamingChunk(
+    usageInfo: UsageInfo(
+      promptTokens: promptTokens,
+      completionTokens: completionTokens,
+      cost: cost,
+    ),
+    type: ChunkType.usage,
+  );
 }
