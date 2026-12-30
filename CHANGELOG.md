@@ -4,6 +4,9 @@ All notable changes to this package will be documented in this file.
 
 ## Unreleased
 
+- `SamplingSettings.thinking`: how much a model thinks (`ThinkingLevel`), sent
+  in the shape each provider asks for. `ApiBackend.thinkingLevels` says which
+  levels to offer.
 - A streamed text that the provider stops with an error (OpenRouter's and
   Gemini's `error` events, Anthropic's `overloaded_error`) fails with
   `ProviderInterruptedFailure` as a tool turn does; it used to end as if the

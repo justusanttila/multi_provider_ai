@@ -1,10 +1,12 @@
 import 'package:dio/dio.dart';
+
 import '../base_ai_service.dart';
 import '../../models/chat_message.dart';
 import '../../constants/api_config.dart';
 import '../../constants/message_roles.dart';
 import '../../models/tool_calling.dart';
 import '../shared/backend_config.dart';
+import '../shared/thinking_fields.dart';
 import '../tool_capabilities.dart';
 import '../tool_failures.dart';
 
@@ -67,6 +69,7 @@ class AnthropicService extends BaseStreamingAiService {
       'messages': anthropicMessages,
       'max_tokens': maxTokens,
       'stream': stream,
+      ...ThinkingFields.anthropic(sampling.thinking),
     };
 
     if (systemPrompts.isNotEmpty) {
@@ -100,6 +103,7 @@ class AnthropicService extends BaseStreamingAiService {
       'messages': _buildToolMessages(messages),
       'max_tokens': maxTokens,
       'stream': stream,
+      ...ThinkingFields.anthropic(sampling.thinking),
     };
     if (systemPrompts.isNotEmpty)
       payload['system'] = systemPrompts.join('\n\n');

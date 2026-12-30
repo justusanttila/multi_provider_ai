@@ -172,6 +172,42 @@ enum ApiBackend {
     ApiBackend.openaicompatible => SamplingParam.values.toSet(),
   };
 
+  /// The thinking levels this backend takes, empty when it has no such
+  /// setting. Its models may take fewer: "off" is refused by most that always
+  /// think. Claude and Gemini are not offered "off" at all, since their
+  /// current models refuse it, and neither is Gemini "max".
+  Set<ThinkingLevel> get thinkingLevels => switch (this) {
+    ApiBackend.openai ||
+    ApiBackend.azureOpenai ||
+    ApiBackend.openrouter ||
+    ApiBackend.together ||
+    ApiBackend.venice ||
+    ApiBackend.deepseek ||
+    ApiBackend.grok ||
+    ApiBackend.openaicompatible => ThinkingLevel.values.toSet(),
+    ApiBackend.anthropic => const {
+      ThinkingLevel.low,
+      ThinkingLevel.medium,
+      ThinkingLevel.high,
+      ThinkingLevel.max,
+    },
+    ApiBackend.google => const {
+      ThinkingLevel.low,
+      ThinkingLevel.medium,
+      ThinkingLevel.high,
+    },
+    ApiBackend.mistral || ApiBackend.groq => const {
+      ThinkingLevel.off,
+      ThinkingLevel.low,
+      ThinkingLevel.medium,
+      ThinkingLevel.high,
+    },
+    ApiBackend.bedrock ||
+    ApiBackend.cohere ||
+    ApiBackend.huggingface ||
+    ApiBackend.replicate => const {},
+  };
+
   static ApiBackend fromString(String value) {
     return ApiBackend.values.firstWhere(
       (e) => e.name == value,

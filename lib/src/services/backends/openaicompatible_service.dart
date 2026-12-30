@@ -1,5 +1,7 @@
 import 'dart:async';
+
 import 'package:dio/dio.dart';
+
 import '../base_ai_service.dart';
 import '../streaming_chunk.dart';
 import '../../models/ai_context_result.dart';
@@ -8,6 +10,7 @@ import '../../constants/api_config.dart';
 import '../../utils/error_messages.dart';
 import '../shared/backend_config.dart';
 import '../shared/request_builder.dart';
+import '../shared/thinking_fields.dart';
 import '../thinking_token_parser.dart';
 import '../tool_capabilities.dart';
 
@@ -64,7 +67,10 @@ class OpenaiCompatibleService extends BaseStreamingAiService {
       sampling: sampling,
       // llama.cpp and LM Studio read the repetition penalty under this
       // name; vLLM and the hosted servers under the OpenAI-style one.
-      extraParams: {'repeat_penalty': ?sampling.repetitionPenalty},
+      extraParams: {
+        'repeat_penalty': ?sampling.repetitionPenalty,
+        ...ThinkingFields.compatible(sampling.thinking),
+      },
     );
   }
 

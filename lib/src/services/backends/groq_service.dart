@@ -1,9 +1,11 @@
 import 'package:dio/dio.dart';
+
 import '../base_ai_service.dart';
 import '../../models/chat_message.dart';
 import '../../constants/api_config.dart';
 import '../shared/backend_config.dart';
 import '../shared/request_builder.dart';
+import '../shared/thinking_fields.dart';
 import '../tool_capabilities.dart';
 
 class GroqService extends BaseStreamingAiService {
@@ -41,6 +43,7 @@ class GroqService extends BaseStreamingAiService {
       maxTokens: maxTokens,
       stream: stream,
       sampling: sampling,
+      extraParams: ThinkingFields.openAi(sampling.thinking),
     );
   }
 }
